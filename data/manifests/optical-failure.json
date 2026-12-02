@@ -1,0 +1,34 @@
+{
+  "name": "optical-failure",
+  "description": "ARNO optical testbed failure datasets (Scuola Superiore Sant'Anna, InRete Lab): two Ericsson SPO 1400 transponders (BER, OSNR) and four EDFA amplifiers (input/output power) over a 240 km line, sampled about every 3.5 s, with hard and soft failures injected by a wavelength selective switch.",
+  "source_repository": "https://github.com/Network-And-Services/optical-failure-dataset",
+  "source_commit": "7f0e9c0617fdde7f087de7214f38312ff7aaefd4",
+  "license": "none stated",
+  "license_url": null,
+  "attribution": "Optical Failure Dataset, Network-And-Services/optical-failure-dataset, ARNO testbed, TeCIP Institute, Scuola Superiore Sant'Anna. See also M. F. Silva, A. Pacini, A. Sgambelluri and L. Valcarenghi, IEEE TNSM 2022, doi:10.1109/TNSM.2022.3146869.",
+  "usage_note": "The upstream repository has no license file. The files are downloaded for local analysis only and never committed or redistributed; only derived statistics are published, with attribution (ADR-013).",
+  "files": [
+    {
+      "path": "HardFailure_dataset.csv",
+      "local_path": "data/raw/optical-failure/HardFailure_dataset.csv",
+      "url": "https://raw.githubusercontent.com/Network-And-Services/optical-failure-dataset/7f0e9c0617fdde7f087de7214f38312ff7aaefd4/HardFailure_dataset.csv",
+      "sha256": "ae0aac6f0c69d70f0cfd3b843e8ab219e10aa482dbeb45b91be49ea5148e36cd",
+      "bytes": 3025870
+    },
+    {
+      "path": "SoftFailure_dataset.csv",
+      "local_path": "data/raw/optical-failure/SoftFailure_dataset.csv",
+      "url": "https://raw.githubusercontent.com/Network-And-Services/optical-failure-dataset/7f0e9c0617fdde7f087de7214f38312ff7aaefd4/SoftFailure_dataset.csv",
+      "sha256": "e0390baaedcbfda2e842300234a59c5f165ce2402150194bfbac7d33797c2ccc",
+      "bytes": 2490427
+    }
+  ],
+  "format": {
+    "layout": "long CSV, one row per (unix second, device); columns not applicable to a device type are empty; file is not sorted by time",
+    "time_column": "Timestamp (integer seconds since Unix epoch)",
+    "device_column": "ID (SPO1/18/11, SPO2/18/11, Ampli1..Ampli4)",
+    "sample_interval_seconds": 3.5,
+    "label_column": "Failure (1 while the first amplifier's input power is too low; empty otherwise)",
+    "phases": "hard: failure phase from 1623423687; soft: failure phase from 1624471536 (per the upstream README)"
+  }
+}

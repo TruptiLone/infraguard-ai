@@ -27,7 +27,7 @@ and records `detector = 'state_rule'` on each row. Rows are keyed on (device, in
 detector, step), so re-scoring a period overwrites instead of duplicating.
 
 ## Consequences
-- Scores lag by the batch interval. M7 will schedule the job (Temporal, ADR-017); for now it is
+- Scores lag by the batch interval. M7 will schedule the job with Temporal; for now it is
   run by hand or by `make score`.
 - The same `interface_frame` function builds features for training and scoring, so
   training/serving skew is limited to data that arrives late.

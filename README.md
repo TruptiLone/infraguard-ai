@@ -8,12 +8,13 @@ through an API and Grafana dashboards. It is a portfolio project built to produc
 engineering standards: versioned schemas, idempotent processing, tested failure handling,
 CI on every push, and benchmarks that report only measured numbers.
 
-> Status: **M5, detection baseline and ML.** The local stack ingests the seeded simulator and a
+> Status: **M6, optical degradation study.** The local stack ingests the seeded simulator and a
 > public Cisco IOS-XR telemetry dataset (8.0 million events, 15 devices), computes per-series
 > features with Spark Structured Streaming, judges every device's health every 10 s, and shows
 > fleet and pipeline health in Grafana. M5 compares rule, statistical and Isolation Forest
 > detectors under one leakage-free protocol, tracks them in MLflow, and batch-scores interfaces
-> in Spark with a rule fallback. Later milestones are planned, not built.
+> in Spark with a rule fallback. M6 measures detection delay and lead time on a public optical
+> testbed dataset. Later milestones are planned, not built.
 
 ## Key findings
 
@@ -29,6 +30,9 @@ Measured while building, with evidence and decisions in [docs/OBSERVATIONS.md](d
   **6 of 6** labelled link events with **0** false alarms; a z-score caught 1, a level rule 6
   with 1,425 false episodes, and an Isolation Forest 2, with **93 of its 95** alarms on
   management ports. The model is registered and scored, but the rule stays the alert.
+- On an optical testbed, receiver alarms caught injected failures **3-6 s** after they began
+  with no false alarms, but gave **no** warning beforehand; during loss of signal the
+  transponder reports BER = **0**, so a BER-high alarm missed all 131 hard failures.
 - A crash between the database write and the Kafka offset commit produced **0** duplicate rows
   (tested), thanks to deterministic event IDs.
 - One ingest worker stored the 8.0 M-event dataset at **3,282 events/s** with one INSERT per
@@ -85,6 +89,7 @@ make replay-cisco   # stream it through Kafka into TimescaleDB
 make eda            # regenerate docs/results/m2-cisco-portflap-eda.md
 make bench-spark    # run the Spark feature job on it (stack up) -> docs/results/m3-*
 make train          # compare detectors, log to MLflow, register the model -> docs/results/m5-*
+make optical        # fetch the optical failure datasets and run the M6 study -> docs/results/m6-*
 ```
 
 Dataset: [cisco-ie/telemetry](https://github.com/cisco-ie/telemetry), scenario 4, used under
@@ -101,7 +106,7 @@ CDLA-Permissive-1.0. Findings so far are in
 | M3 | Spark Structured Streaming features | done |
 | M4 | Device health state machine and observability | done |
 | M5 | Detection baseline and ML with MLflow | in review |
-| M6 | Optical degradation study | planned |
+| M6 | Optical degradation study | in review |
 | M7 | Topology incident correlation, incident workflows on Temporal | planned |
 | M8 | gNMI collection (Containerlab) and config security | planned |
 | M9 | Kubernetes, security hardening, CI/CD | planned |
@@ -125,6 +130,9 @@ benchmarks/       scripts that produce docs/results
 All numbers in this repository are either labelled **proposed target** or are measured results
 with the machine, workload and date next to them. Datasets are public and used under their
 licenses; use of the Cisco public telemetry dataset does not imply any affiliation with Cisco.
+The ARNO optical failure dataset has no license file upstream, so it is downloaded for local
+analysis only and never committed; only derived statistics are published, with attribution
+(ADR-013).
 
 ## License
 

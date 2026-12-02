@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format typecheck test test-unit test-integration check clean up down logs demo data eda replay-cisco up-streaming bench-spark dashboards check-monitoring train score
+.PHONY: help install lint format typecheck test test-unit test-integration check clean up down logs demo data eda replay-cisco up-streaming bench-spark dashboards check-monitoring train score data-optical optical
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -71,6 +71,12 @@ dashboards: ## Regenerate Grafana dashboard JSON from monitoring/grafana/build_d
 check-monitoring: ## Validate Prometheus config and alert rules with promtool (Docker)
 	docker run --rm -v $(CURDIR)/monitoring/prometheus:/etc/prometheus:ro --entrypoint promtool \
 		prom/prometheus:v3.0.1 check config /etc/prometheus/prometheus.yml
+
+data-optical: ## Download and checksum-verify the optical failure datasets (local use only, ADR-013)
+	uv run python -m infraguard.datasets.manifest data/manifests/optical-failure.json
+
+optical: data-optical ## Regenerate the M6 optical failure study
+	uv run python analysis/optical_failure_study.py > docs/results/m6-optical-failure.md
 
 train: data ## Train and compare M5 detectors on Cisco data (MLflow store: ./mlflow.db)
 	uv run python -m infraguard.ml.train > docs/results/m5-detection-cisco.md

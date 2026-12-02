@@ -20,6 +20,16 @@ def test_committed_manifest_is_well_formed() -> None:
     assert "data/raw/" in str(f.local_path)
 
 
+def test_optical_manifest_pins_files_and_says_there_is_no_license() -> None:
+    m = Manifest.load(REPO / "data/manifests/optical-failure.json", root=REPO)
+    assert m.license == "none stated"
+    assert len(m.files) == 2
+    for f in m.files:
+        assert m.source_commit in f.url
+        assert len(f.sha256) == 64
+        assert "data/raw/" in str(f.local_path)
+
+
 def _manifest(tmp_path: Path, content: bytes, sha: str) -> Manifest:
     (tmp_path / "data").mkdir()
     (tmp_path / "data/file.bin").write_bytes(content)
