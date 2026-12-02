@@ -9,11 +9,32 @@ import psycopg
 
 from infraguard.schemas import TelemetryEvent
 
-_INSERT_METRIC = """
+# Rows are first COPYed into a per-session staging table, then moved into the hypertable with
+# ONE INSERT ... SELECT. COPY is PostgreSQL's bulk-load protocol: one round trip streams the
+# whole batch, instead of one INSERT statement (and one network round trip) per row. The
+# staging table keeps ON CONFLICT DO NOTHING, which COPY alone cannot do (ADR-003).
+_CREATE_STAGE = """
+CREATE TEMP TABLE IF NOT EXISTS metrics_stage (
+    event_time timestamptz, event_id text, device_id text, component_id text,
+    metric_name text, metric_type text, value double precision, unit text, source text,
+    boot_id text, quality_flags text[], schema_version smallint
+) ON COMMIT DELETE ROWS
+"""
+_COPY_STAGE = """
+COPY metrics_stage (
+    event_time, event_id, device_id, component_id, metric_name, metric_type,
+    value, unit, source, boot_id, quality_flags, schema_version
+) FROM STDIN
+"""
+_MOVE_STAGE = """
 INSERT INTO metrics (
     event_time, event_id, device_id, component_id, metric_name, metric_type,
     value, unit, source, boot_id, quality_flags, schema_version
-) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+)
+SELECT
+    event_time, event_id, device_id, component_id, metric_name, metric_type,
+    value, unit, source, boot_id, quality_flags, schema_version
+FROM metrics_stage
 ON CONFLICT (event_id, event_time) DO NOTHING
 """
 
@@ -57,10 +78,12 @@ def write_batch(conn: psycopg.Connection[Any], events: Sequence[TelemetryEvent])
         boot = e.boot_id if (prev is None or e.event_time >= prev[3]) else prev[4]
         devices[e.device_id] = (e.device_id, e.site_id, first, last, boot)
 
-    inserted = 0
     with conn.transaction(), conn.cursor() as cur:
-        for e in events:
-            cur.execute(_INSERT_METRIC, _metric_row(e))
-            inserted += cur.rowcount
+        cur.execute(_CREATE_STAGE)
+        with cur.copy(_COPY_STAGE) as copy:
+            for e in events:
+                copy.write_row(_metric_row(e))
+        cur.execute(_MOVE_STAGE)
+        inserted = cur.rowcount
         cur.executemany(_UPSERT_DEVICE, sorted(devices.values()))
     return inserted
