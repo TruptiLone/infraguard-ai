@@ -8,10 +8,10 @@ through an API and Grafana dashboards. It is a portfolio project built to produc
 engineering standards: versioned schemas, idempotent processing, tested failure handling,
 CI on every push, and benchmarks that report only measured numbers.
 
-> Status: **M3, stream processing.** The local stack ingests the seeded simulator and a public
-> Cisco IOS-XR telemetry dataset (8.0 million events, 15 devices), and a Spark Structured
-> Streaming job computes per-series features and 1-minute rollups. Later milestones are planned,
-> not built.
+> Status: **M4, health and observability.** The local stack ingests the seeded simulator and a
+> public Cisco IOS-XR telemetry dataset (8.0 million events, 15 devices), computes per-series
+> features with Spark Structured Streaming, judges every device's health every 10 s, and shows
+> fleet and pipeline health in Grafana. Later milestones are planned, not built.
 
 ## Key findings
 
@@ -41,11 +41,18 @@ flowchart LR
   SP --> DB
   SP --> PQ[(Parquet archive)]
   ML -.-> DB
+  DB --> HL[Health service - M4]
+  HL --> DB
   DB --> API[FastAPI]
-  DB -.-> G[Grafana - M4]
+  DB --> G[Grafana - M4]
+  ING -. metrics .-> P[Prometheus - M4]
+  HL -. metrics .-> P
+  API -. metrics .-> P
+  P --> G
 ```
 
-Solid lines are built (M1-M3); dotted lines arrive in later milestones.
+Solid lines are built (M1-M4); dotted arrows into later-milestone boxes are planned. The
+`metrics` arrows are Prometheus scrapes.
 
 ## Quick start
 
@@ -55,11 +62,12 @@ Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), Docker.
 make install            # pinned deps + pre-commit hooks
 make check              # lint, type check, unit tests
 make test-integration   # real Kafka + TimescaleDB in containers
-make up && make demo    # run the stack and query live simulated telemetry
+make up && make demo    # run the stack and query live simulated telemetry and fleet health
 make down
 ```
 
-API docs are at http://localhost:8000/docs while the stack runs.
+While the stack runs: API docs at http://localhost:8000/docs, Grafana at
+http://localhost:3000 (NOC and platform dashboards), Prometheus at http://localhost:9090.
 
 ### Real data
 
@@ -81,8 +89,8 @@ CDLA-Permissive-1.0. Findings so far are in
 | M0 | Repo foundation: tooling, CI, ADRs | done |
 | M1 | Vertical slice: simulator -> Kafka -> TimescaleDB -> API | done |
 | M2 | Cisco telemetry dataset ingestion and EDA | done |
-| M3 | Spark Structured Streaming features | in review |
-| M4 | Device health state machine and observability | planned |
+| M3 | Spark Structured Streaming features | done |
+| M4 | Device health state machine and observability | in review |
 | M5 | Detection baseline and ML with MLflow | planned |
 | M6 | Optical degradation study | planned |
 | M7 | Topology incident correlation, incident workflows on Temporal | planned |
@@ -98,6 +106,9 @@ src/infraguard/   one package, a subpackage per service
 tests/            unit / integration / e2e / resilience
 docs/adr/         architecture decision records
 docs/learning/    concept notes written per milestone
+docs/results/     measured results, each with machine, workload and date
+monitoring/       Prometheus config and alert rules, Grafana dashboards as code
+benchmarks/       scripts that produce docs/results
 ```
 
 ## Honesty policy

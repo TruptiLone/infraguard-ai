@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format typecheck test test-unit test-integration check clean up down logs demo data eda replay-cisco up-streaming bench-spark
+.PHONY: help install lint format typecheck test test-unit test-integration check clean up down logs demo data eda replay-cisco up-streaming bench-spark dashboards check-monitoring
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -32,7 +32,7 @@ check: lint typecheck test-unit ## Everything CI runs on each push
 clean: ## Remove caches
 	rm -rf .pytest_cache .mypy_cache .ruff_cache .coverage htmlcov dist
 
-up: ## Build and start the local stack (Kafka, TimescaleDB, ingest, API, simulator)
+up: ## Build and start the local stack (Kafka, TimescaleDB, ingest, health, API, simulator, Prometheus, Grafana)
 	docker compose up -d --build
 
 up-streaming: ## Start the stack plus the Spark feature job (needs ~2 GB more RAM)
@@ -42,9 +42,10 @@ down: ## Stop the stack and delete its volumes
 	docker compose --profile streaming down -v
 
 logs: ## Follow service logs
-	docker compose logs -f ingest api simulator
+	docker compose logs -f ingest health api simulator
 
-demo: ## Show live data through the API
+demo: ## Show live data through the API (Grafana: http://localhost:3000)
+	curl -s localhost:8000/api/v1/health | python3 -m json.tool
 	curl -s localhost:8000/health/ready && echo
 	curl -s 'localhost:8000/api/v1/devices?limit=20' | python3 -m json.tool
 	curl -s 'localhost:8000/api/v1/devices/leaf-02/metrics?metric=interface_crc_errors&limit=8' | python3 -m json.tool
@@ -63,3 +64,10 @@ bench-spark: data ## Run the Spark feature job on Cisco data (stack must be up) 
 	uv run python benchmarks/spark_cisco_features.py > docs/results/m3-spark-features-cisco.md
 	uv run python benchmarks/spark_cisco_features.py --file-order \
 		> docs/results/m3-spark-features-cisco-file-order.md
+
+dashboards: ## Regenerate Grafana dashboard JSON from monitoring/grafana/build_dashboards.py
+	uv run python monitoring/grafana/build_dashboards.py
+
+check-monitoring: ## Validate Prometheus config and alert rules with promtool (Docker)
+	docker run --rm -v $(CURDIR)/monitoring/prometheus:/etc/prometheus:ro --entrypoint promtool \
+		prom/prometheus:v3.0.1 check config /etc/prometheus/prometheus.yml

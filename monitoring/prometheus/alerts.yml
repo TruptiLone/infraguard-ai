@@ -1,0 +1,48 @@
+# Thresholds are starting points for a local lab, not tuned production values.
+groups:
+  - name: infraguard-platform
+    rules:
+      - alert: ScrapeTargetDown
+        expr: up == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.job }} is not exposing metrics"
+
+      - alert: IngestConsumerLagHigh
+        expr: infraguard_ingest_consumer_lag_messages > 10000
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Ingest is {{ $value }} messages behind Kafka for 5 minutes"
+
+      - alert: IngestInvalidEventRateHigh
+        expr: |
+          sum(rate(infraguard_ingest_messages_total{outcome="invalid"}[10m]))
+            / clamp_min(sum(rate(infraguard_ingest_messages_total[10m])), 1e-9) > 0.01
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 1% of telemetry messages fail validation (see the DLQ topic)"
+
+      - alert: HealthEvaluatorStalled
+        expr: time() - infraguard_health_last_evaluation_timestamp_seconds > 60
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Device health has not been evaluated for over a minute"
+
+  - name: infraguard-fleet
+    rules:
+      - alert: DeviceFaultDetected
+        expr: infraguard_devices{state="fault_detected"} > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $value }} device(s) in fault_detected; see /api/v1/health"
+
+      - alert: TelemetryStale
+        expr: infraguard_devices{state="unknown"} > 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} device(s) silent beyond the heartbeat timeout"

@@ -5,6 +5,7 @@ Defaults are safe for local Docker Compose development only; no secret has a rea
 """
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -29,6 +30,17 @@ class Settings(BaseSettings):
         description="libpq URL without the password.",
     )
     database_password: SecretStr = Field(default=SecretStr(""))
+
+    metrics_port: int = Field(default=9108, description="Prometheus /metrics port (workers)")
+
+    health_interval_s: float = Field(default=10.0, gt=0)
+    health_heartbeat_timeout_s: int = Field(default=60, ge=1)
+    health_window_s: int = Field(default=120, ge=1)
+    health_lookback_s: int = Field(default=900, ge=1)
+    health_recovery_evaluations: int = Field(default=3, ge=1)
+    health_clock: Literal["wall", "data"] = Field(
+        default="wall", description="'data' judges freshness against the newest event (replays)"
+    )
 
     api_max_range_hours: int = Field(default=24, ge=1)
     api_max_limit: int = Field(default=5_000, ge=1)

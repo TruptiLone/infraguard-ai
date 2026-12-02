@@ -67,5 +67,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build service image
         run: docker build -f deploy/docker/Dockerfile -t infraguard:ci .
+      - name: Validate Prometheus config and alert rules
+        run: make check-monitoring
       - name: Build streaming image
         run: docker build -f deploy/docker/Dockerfile.streaming -t infraguard-streaming:ci .

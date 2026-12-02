@@ -6,6 +6,7 @@ import signal
 from types import FrameType
 
 from confluent_kafka import Consumer, Producer
+from prometheus_client import start_http_server
 
 from infraguard.common.db import connect
 from infraguard.common.logging import configure_logging
@@ -16,6 +17,7 @@ from infraguard.ingest.service import IngestService
 def main() -> int:
     settings = get_settings()
     configure_logging(settings.log_level)
+    start_http_server(settings.metrics_port)
     consumer = Consumer(
         {
             "bootstrap.servers": settings.kafka_bootstrap_servers,
