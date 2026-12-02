@@ -24,6 +24,13 @@ streaming = [
     "pyarrow>=17,<20",
     "pyspark==4.0.1",
 ]
+ml = [
+    "mlflow-skinny>=3.1,<4",
+    "numpy>=1.26,<2.4",  # pandas 2.x warns on every Timedelta with numpy 2.4+
+    "pandas>=2.2,<3",
+    "scikit-learn>=1.5,<2",
+    "skops>=0.11,<1",
+]
 
 [dependency-groups]
 dev = [
@@ -62,6 +69,10 @@ python_version = "3.12"
 strict = true
 files = ["src"]
 plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["sklearn.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

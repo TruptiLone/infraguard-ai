@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format typecheck test test-unit test-integration check clean up down logs demo data eda replay-cisco up-streaming bench-spark dashboards check-monitoring
+.PHONY: help install lint format typecheck test test-unit test-integration check clean up down logs demo data eda replay-cisco up-streaming bench-spark dashboards check-monitoring train score
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -71,3 +71,13 @@ dashboards: ## Regenerate Grafana dashboard JSON from monitoring/grafana/build_d
 check-monitoring: ## Validate Prometheus config and alert rules with promtool (Docker)
 	docker run --rm -v $(CURDIR)/monitoring/prometheus:/etc/prometheus:ro --entrypoint promtool \
 		prom/prometheus:v3.0.1 check config /etc/prometheus/prometheus.yml
+
+train: data ## Train and compare M5 detectors on Cisco data (MLflow store: ./mlflow.db)
+	uv run python -m infraguard.ml.train > docs/results/m5-detection-cisco.md
+
+PARQUET_DIR ?= data/processed/raw-parquet
+score: ## Score a raw-telemetry Parquet archive with the champion model (stack must be up)
+	INFRAGUARD_DATABASE_URL=postgresql://infraguard@localhost:5432/infraguard \
+	INFRAGUARD_DATABASE_PASSWORD=$(or $(INFRAGUARD_DATABASE_PASSWORD),local-dev-only) \
+		uv run python -m infraguard.ml.score --parquet $(PARQUET_DIR) \
+		--tracking-uri sqlite:///$(CURDIR)/mlflow.db

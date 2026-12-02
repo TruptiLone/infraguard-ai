@@ -8,10 +8,12 @@ through an API and Grafana dashboards. It is a portfolio project built to produc
 engineering standards: versioned schemas, idempotent processing, tested failure handling,
 CI on every push, and benchmarks that report only measured numbers.
 
-> Status: **M4, health and observability.** The local stack ingests the seeded simulator and a
+> Status: **M5, detection baseline and ML.** The local stack ingests the seeded simulator and a
 > public Cisco IOS-XR telemetry dataset (8.0 million events, 15 devices), computes per-series
 > features with Spark Structured Streaming, judges every device's health every 10 s, and shows
-> fleet and pipeline health in Grafana. Later milestones are planned, not built.
+> fleet and pipeline health in Grafana. M5 compares rule, statistical and Isolation Forest
+> detectors under one leakage-free protocol, tracks them in MLflow, and batch-scores interfaces
+> in Spark with a rule fallback. Later milestones are planned, not built.
 
 ## Key findings
 
@@ -23,14 +25,14 @@ Measured while building, with evidence and decisions in [docs/OBSERVATIONS.md](d
   flaps are detected from interface state and BGP session counts instead.
 - Replaying the dataset in file order made the stream job drop **55%** of rows as late, because
   the file is grouped by sensor path; replaying in event-time order dropped **0**.
-- On real outages a z-score on traffic caught **1 of 5** labelled events; a simple level rule
-  flagged all 5 but fired on 53 of 68 interfaces in an hour. Picking a detector is M5's job.
+- Under one fixed protocol (time split, event-level matching), the up-to-down state rule caught
+  **6 of 6** labelled link events with **0** false alarms; a z-score caught 1, a level rule 6
+  with 1,425 false episodes, and an Isolation Forest 2, with **93 of its 95** alarms on
+  management ports. The model is registered and scored, but the rule stays the alert.
 - A crash between the database write and the Kafka offset commit produced **0** duplicate rows
   (tested), thanks to deterministic event IDs.
 - One ingest worker stored the 8.0 M-event dataset at **3,282 events/s** with one INSERT per
   row; bulk-loading each batch with `COPY` raised that to **16,405 events/s** (5.0x).
-- The health rules flagged all **5** labelled port events that have telemetry, each within one
-  10 s evaluation of the port going down, and raised **0** faults on any other port in the hour.
 
 ## Architecture (local MVP)
 
@@ -40,11 +42,13 @@ flowchart LR
   GNMI[gNMI collector - M8] -.-> K
   K --> ING[Ingest consumer - M1]
   K --> SP[Spark Structured Streaming - M3]
-  SP -.-> ML[ML + topology correlation - M5..M8]
   ING --> DB[(TimescaleDB)]
   SP --> DB
   SP --> PQ[(Parquet archive)]
-  ML -.-> DB
+  PQ --> SC[Spark batch scoring - M5]
+  MLF[(MLflow registry - M5)] --> SC
+  SC --> DB
+  DB -.-> COR[Topology correlation - M7]
   DB --> HL[Health service - M4]
   HL --> DB
   DB --> API[FastAPI]
@@ -55,7 +59,7 @@ flowchart LR
   P --> G
 ```
 
-Solid lines are built (M1-M4); dotted arrows into later-milestone boxes are planned. The
+Solid lines are built (M1-M5); dotted arrows into later-milestone boxes are planned. The
 `metrics` arrows are Prometheus scrapes.
 
 ## Quick start
@@ -80,6 +84,7 @@ make data           # fetch + SHA-256 verify the Cisco port-flap dataset
 make replay-cisco   # stream it through Kafka into TimescaleDB
 make eda            # regenerate docs/results/m2-cisco-portflap-eda.md
 make bench-spark    # run the Spark feature job on it (stack up) -> docs/results/m3-*
+make train          # compare detectors, log to MLflow, register the model -> docs/results/m5-*
 ```
 
 Dataset: [cisco-ie/telemetry](https://github.com/cisco-ie/telemetry), scenario 4, used under
@@ -94,8 +99,8 @@ CDLA-Permissive-1.0. Findings so far are in
 | M1 | Vertical slice: simulator -> Kafka -> TimescaleDB -> API | done |
 | M2 | Cisco telemetry dataset ingestion and EDA | done |
 | M3 | Spark Structured Streaming features | done |
-| M4 | Device health state machine and observability | in review |
-| M5 | Detection baseline and ML with MLflow | planned |
+| M4 | Device health state machine and observability | done |
+| M5 | Detection baseline and ML with MLflow | in review |
 | M6 | Optical degradation study | planned |
 | M7 | Topology incident correlation, incident workflows on Temporal | planned |
 | M8 | gNMI collection (Containerlab) and config security | planned |

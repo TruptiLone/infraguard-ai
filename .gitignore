@@ -19,3 +19,4 @@ mlruns/
 .idea/
 .vscode/
 .local-ca.crt
+mlflow.db
