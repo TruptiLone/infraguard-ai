@@ -33,6 +33,8 @@
 - **Data licences.** CDLA-Permissive-1.0 allows use, modification and sharing with the licence
   text and attribution. We commit only a 32-row fixture with attribution, and fetch the rest.
 
+All findings are also logged in [docs/OBSERVATIONS.md](../OBSERVATIONS.md).
+
 ## Try it
 ```bash
 make data            # download + verify the 24.5 MB file

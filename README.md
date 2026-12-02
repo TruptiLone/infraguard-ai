@@ -12,6 +12,17 @@ CI on every push, and benchmarks that report only measured numbers.
 > Cisco IOS-XR telemetry dataset (8.0 million events, 15 devices). Later milestones are planned,
 > not built.
 
+## Key findings
+
+Measured while building, with evidence and decisions in [docs/OBSERVATIONS.md](docs/OBSERVATIONS.md):
+
+- The router's own traffic-rate field took **71 s** to show a port outage; a rate computed from
+  byte counters showed it in **10 s**, so detection uses counter-derived rates.
+- The `carrier-transitions` (link flap) counter never changed on any of **638** interfaces, so
+  flaps are detected from interface state and BGP session counts instead.
+- A crash between the database write and the Kafka offset commit produced **0** duplicate rows
+  (tested), thanks to deterministic event IDs.
+
 ## Architecture (local MVP)
 
 ```mermaid
