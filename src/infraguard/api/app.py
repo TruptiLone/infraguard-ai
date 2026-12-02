@@ -4,21 +4,41 @@ Every query is bounded: time ranges have a maximum width and results a maximum r
 so one careless request cannot scan the whole hypertable.
 """
 
-from collections.abc import AsyncIterator, Callable
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from infraguard import __version__
-from infraguard.api.models import Device, DeviceList, MetricPoint, MetricSeries
+from infraguard.api.models import (
+    Device,
+    DeviceHealth,
+    DeviceList,
+    FleetHealth,
+    FleetHealthItem,
+    HealthTransition,
+    MetricPoint,
+    MetricSeries,
+)
 from infraguard.common.settings import Settings
 
 STALE_AFTER = timedelta(seconds=60)
+
+REQUESTS = Counter("infraguard_api_requests_total", "HTTP requests", ["method", "route", "status"])
+LATENCY = Histogram(
+    "infraguard_api_request_seconds",
+    "HTTP request latency",
+    ["method", "route"],
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5),
+)
+STATE_ORDER = {"fault_detected": 0, "degraded": 1, "unknown": 2, "healthy": 3}
 
 
 def create_app(
@@ -36,6 +56,29 @@ def create_app(
             app.state.pool.close()
 
     app = FastAPI(title="InfraGuard AI", version=__version__, lifespan=lifespan)
+
+    @app.middleware("http")
+    async def prometheus_metrics(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        started = time.perf_counter()
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            return response
+        finally:
+            # Label by route template ("/api/v1/devices/{device_id}/metrics"), never the raw
+            # path: one label value per device would explode the metric's cardinality.
+            route = request.scope.get("route")
+            template = getattr(route, "path", "unmatched")
+            if template != "/metrics":
+                REQUESTS.labels(request.method, template, str(status)).inc()
+                LATENCY.labels(request.method, template).observe(time.perf_counter() - started)
+
+    @app.get("/metrics", include_in_schema=False)
+    def metrics() -> Response:
+        return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
     def pool(request: Request) -> ConnectionPool:
         p: ConnectionPool = request.app.state.pool
@@ -66,9 +109,10 @@ def create_app(
     ) -> DeviceList:
         with p.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
-                "SELECT device_id, site_id, first_seen, last_seen, last_boot_id FROM devices "
-                "WHERE (%(cursor)s::text IS NULL OR device_id > %(cursor)s) "
-                "ORDER BY device_id LIMIT %(limit)s",
+                "SELECT d.device_id, d.site_id, d.first_seen, d.last_seen, d.last_boot_id, "
+                "h.state AS health FROM devices d LEFT JOIN device_health h USING (device_id) "
+                "WHERE (%(cursor)s::text IS NULL OR d.device_id > %(cursor)s) "
+                "ORDER BY d.device_id LIMIT %(limit)s",
                 {"cursor": cursor, "limit": limit + 1},
             )
             rows: list[dict[str, Any]] = cur.fetchall()
@@ -114,5 +158,42 @@ def create_app(
             points=[MetricPoint(**r) for r in rows[:cap]],
             truncated=len(rows) > cap,
         )
+
+    @app.get("/api/v1/devices/{device_id}/health")
+    def device_health(
+        device_id: str,
+        p: PoolDep,
+        transitions: Annotated[int, Query(ge=0, le=500)] = 20,
+    ) -> DeviceHealth:
+        with p.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT device_id, state, since, reasons, evaluated_at FROM device_health "
+                "WHERE device_id = %s",
+                (device_id,),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise HTTPException(404, f"no health state for {device_id}")
+            cur.execute(
+                "SELECT at, from_state, to_state, reasons FROM device_health_transitions "
+                "WHERE device_id = %s ORDER BY at DESC LIMIT %s",
+                (device_id, transitions),
+            )
+            history = [HealthTransition(**r) for r in cur.fetchall()]
+        return DeviceHealth(**row, transitions=history)
+
+    @app.get("/api/v1/health")
+    def fleet_health(p: PoolDep) -> FleetHealth:
+        with p.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT device_id, state, since, reasons FROM device_health")
+            rows = cur.fetchall()
+        counts = {s: 0 for s in STATE_ORDER}
+        for r in rows:
+            counts[r["state"]] += 1
+        attention = sorted(
+            (r for r in rows if r["state"] != "healthy"),
+            key=lambda r: (STATE_ORDER[r["state"]], r["since"], r["device_id"]),
+        )
+        return FleetHealth(counts=counts, attention=[FleetHealthItem(**r) for r in attention])
 
     return app

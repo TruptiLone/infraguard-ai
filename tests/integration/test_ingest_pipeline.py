@@ -9,6 +9,7 @@ from typing import Any
 import psycopg
 import pytest
 from confluent_kafka import Consumer, Producer
+from prometheus_client import REGISTRY
 
 from infraguard.common.settings import Settings
 from infraguard.ingest.service import IngestService
@@ -180,3 +181,32 @@ def test_cisco_dataset_replay_flows_through_ingest(
     assert inserted == len(events)
     assert count(conn, "SELECT count(DISTINCT device_id) FROM metrics") == 2
     assert count(conn, "SELECT count(*) FROM metrics WHERE source <> 'cisco-ie-portflap'") == 0
+
+
+def metric(name: str, **labels: str) -> float:
+    return REGISTRY.get_sample_value(name, labels) or 0.0
+
+
+def test_ingest_exports_prometheus_metrics(
+    migrated: Settings, conn: psycopg.Connection[Any], topics: tuple[str, str]
+) -> None:
+    raw, dlq = topics
+    events = sim_events()
+    publish_to_kafka(events, migrated.kafka_bootstrap_servers, raw)
+    bad = Producer({"bootstrap.servers": migrated.kafka_bootstrap_servers})
+    bad.produce(raw, value=b"{not json", key=b"leaf-01")
+    bad.flush(10)
+    before_valid = metric("infraguard_ingest_messages_total", outcome="valid")
+    before_invalid = metric("infraguard_ingest_messages_total", outcome="invalid")
+    before_batches = metric("infraguard_ingest_batch_seconds_count")
+
+    service = make_service(migrated, conn, raw, "g-metrics", dlq)
+    drain(service, len(events) + 1)
+
+    assert metric("infraguard_ingest_messages_total", outcome="valid") - before_valid == len(events)
+    assert metric("infraguard_ingest_messages_total", outcome="invalid") - before_invalid == 1
+    assert metric("infraguard_ingest_batch_seconds_count") > before_batches
+    # Everything consumed and committed: the next lag sample is zero.
+    service._last_lag_sample = 0.0
+    service._sample_lag()
+    assert metric("infraguard_ingest_consumer_lag_messages") == 0

@@ -12,6 +12,7 @@ x-app: &app
     INFRAGUARD_DATABASE_URL: postgresql://infraguard@timescaledb:5432/infraguard
     INFRAGUARD_DATABASE_PASSWORD: ${INFRAGUARD_DATABASE_PASSWORD:-local-dev-only}
     INFRAGUARD_LOG_LEVEL: INFO
+    INFRAGUARD_HEALTH_CLOCK: ${INFRAGUARD_HEALTH_CLOCK:-wall}  # "data" for dataset replays
 
 services:
   kafka:
@@ -92,6 +93,13 @@ services:
       retries: 10
     restart: unless-stopped
 
+  health:
+    <<: *app
+    command: ["python", "-m", "infraguard.health"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+
   simulator:
     <<: *app
     command: ["python", "-m", "infraguard.simulator", "--kafka", "--realtime", "--steps", "0"]
@@ -122,6 +130,34 @@ services:
         limits: { memory: 2g }
     restart: unless-stopped
 
+  prometheus:
+    image: prom/prometheus:v3.0.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2d
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - promdata:/prometheus
+    ports: ["9090:9090"]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-local-dev-only}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"  # local lab only: viewers need no login
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/infraguard-noc.json
+      INFRAGUARD_DATABASE_PASSWORD: ${INFRAGUARD_DATABASE_PASSWORD:-local-dev-only}
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3000:3000"]
+    depends_on: [prometheus, timescaledb]
+    restart: unless-stopped
+
 volumes:
   pgdata:
   sparkdata:
+  promdata:
