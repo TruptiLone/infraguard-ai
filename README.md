@@ -27,6 +27,10 @@ Measured while building, with evidence and decisions in [docs/OBSERVATIONS.md](d
   flagged all 5 but fired on 53 of 68 interfaces in an hour. Picking a detector is M5's job.
 - A crash between the database write and the Kafka offset commit produced **0** duplicate rows
   (tested), thanks to deterministic event IDs.
+- One ingest worker stored the 8.0 M-event dataset at **3,282 events/s** end to end, about 1.5x
+  real time; the database write is the bottleneck, not Kafka.
+- The health rules flagged all **5** labelled port events that have telemetry, each within one
+  10 s evaluation of the port going down, and raised **0** faults on any other port in the hour.
 
 ## Architecture (local MVP)
 

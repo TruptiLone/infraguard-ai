@@ -154,8 +154,18 @@ def main() -> None:
                 f"| {lb['event_id']} {lb['kind']} | {dev} {comp} | {start:%H:%M} | not a telemetry device | | | | |\n"
             )
             continue
-        down = next((t for t, v in state if v == 0), None)
+        # An up -> down transition, not merely a down sample: a port that is already down when
+        # the window opens (as leaf3 Hu0/0/0/30 is before pf-5) has not "gone down" there.
+        down = next(
+            (t for (_, pv), (t, v) in itertools.pairwise(state) if pv == 1 and v == 0), None
+        )
         up = next((t for t, v in state if down and t > down and v == 1), None)
+        if down is None and state[0][1] == 0:
+            w(f"| {lb['event_id']} {lb['kind']} | {dev} {comp} | {start:%H:%M} | ")
+            first_up = next((t for t, v in state if v == 1), None)
+            w("already down when the window opens | | ")
+            w(f"{first_up:%H:%M:%S} (first up) | | |\n" if first_up else "none | | |\n")
+            continue
         carrier = [
             v
             for t, v in watched.get((dev, comp, "interface_carrier_transitions"), [])
