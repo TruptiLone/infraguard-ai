@@ -161,3 +161,22 @@ def test_crash_after_db_commit_before_offset_commit_is_safe(
 
     assert count(conn, "SELECT count(*) FROM metrics") == len(events)
     assert inserted == len(events) - written_before_crash  # re-delivered rows were no-ops
+
+
+def test_cisco_dataset_replay_flows_through_ingest(
+    migrated: Settings, conn: psycopg.Connection[Any], topics: tuple[str, str]
+) -> None:
+    from pathlib import Path
+
+    from infraguard.collectors.cisco_ie import CiscoTelemetryReplay
+
+    raw, dlq = topics
+    fixture = Path(__file__).parents[1] / "fixtures" / "cisco_portflap_sample.csv"
+    events = list(CiscoTelemetryReplay(fixture).events())
+    publish_to_kafka(events, migrated.kafka_bootstrap_servers, raw)
+
+    inserted = drain(make_service(migrated, conn, raw, "g-cisco", dlq), len(events))
+
+    assert inserted == len(events)
+    assert count(conn, "SELECT count(DISTINCT device_id) FROM metrics") == 2
+    assert count(conn, "SELECT count(*) FROM metrics WHERE source <> 'cisco-ie-portflap'") == 0

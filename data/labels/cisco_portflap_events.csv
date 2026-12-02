@@ -1,0 +1,7 @@
+event_id,kind,start_utc,end_utc,device_id,component_id,remote_device_id,description
+pf-1,transceiver_pull,2017-09-01T17:15:00Z,2017-09-01T17:19:00Z,spine2,HundredGigE0/0/0/8,leaf3,pull transceiver on local port then reinsert after convergence
+pf-2,transceiver_pull,2017-09-01T17:21:00Z,2017-09-01T17:25:00Z,leaf3,HundredGigE0/0/0/8,spine2,pull transceiver on remote port then reinsert after convergence
+pf-3,admin_down,2017-09-01T17:28:00Z,2017-09-01T17:33:00Z,spine2,HundredGigE0/0/0/8,leaf3,admin down local port then admin up after convergence
+pf-4,admin_down,2017-09-01T17:35:00Z,2017-09-01T17:38:00Z,leaf3,HundredGigE0/0/0/8,spine2,admin down remote port then admin up after convergence
+pf-5,fiber_pull,2017-09-01T17:43:00Z,2017-09-01T17:46:00Z,leaf3,HundredGigE0/0/0/30,rswA5,pull fiber on local transceiver then reinsert after convergence
+pf-6,fiber_pull,2017-09-01T17:48:00Z,2017-09-01T17:50:00Z,rswA5,Ethernet1/30,leaf3,pull fiber on remote transceiver then reinsert (rswA5 is not a telemetry producer)

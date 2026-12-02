@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format typecheck test test-unit test-integration check clean up down logs demo
+.PHONY: help install lint format typecheck test test-unit test-integration check clean up down logs demo data eda replay-cisco
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -45,3 +45,13 @@ demo: ## Show live data through the API
 	curl -s localhost:8000/health/ready && echo
 	curl -s 'localhost:8000/api/v1/devices?limit=20' | python3 -m json.tool
 	curl -s 'localhost:8000/api/v1/devices/leaf-02/metrics?metric=interface_crc_errors&limit=8' | python3 -m json.tool
+
+data: ## Download and checksum-verify external datasets (into data/raw, never committed)
+	uv run python -m infraguard.datasets.manifest data/manifests/cisco-ie-portflap.json
+
+eda: data ## Regenerate the M2 dataset analysis report
+	uv run python analysis/eda_cisco_portflap.py > docs/results/m2-cisco-portflap-eda.md
+
+replay-cisco: data ## Replay the Cisco port-flap dataset into the running stack's Kafka
+	INFRAGUARD_KAFKA_BOOTSTRAP_SERVERS=localhost:29092 uv run python -m infraguard.collectors \
+		cisco-ie data/raw/cisco-ie-portflap/portflaptypes.csv.gz --kafka
