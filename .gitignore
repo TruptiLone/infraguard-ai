@@ -18,3 +18,4 @@ mlruns/
 .DS_Store
 .idea/
 .vscode/
+.local-ca.crt

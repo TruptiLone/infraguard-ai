@@ -8,7 +8,8 @@ through an API and Grafana dashboards. It is a portfolio project built to produc
 engineering standards: versioned schemas, idempotent processing, tested failure handling,
 CI on every push, and benchmarks that report only measured numbers.
 
-> Status: **M0, repository foundation.** Nothing below the "Planned" line exists yet.
+> Status: **M1, first vertical slice.** Simulator, Kafka, ingest with DLQ, TimescaleDB and the
+> read API run locally with `make up`. Later milestones are planned, not built.
 
 ## Architecture (local MVP)
 
@@ -30,19 +31,24 @@ Solid lines are the first vertical slice (M1); dotted lines arrive in later mile
 
 ## Quick start
 
-Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), Docker (from M1).
+Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), Docker.
 
 ```bash
-make install   # pinned deps + pre-commit hooks
-make check     # lint, type check, unit tests (what CI runs)
+make install            # pinned deps + pre-commit hooks
+make check              # lint, type check, unit tests
+make test-integration   # real Kafka + TimescaleDB in containers
+make up && make demo    # run the stack and query live simulated telemetry
+make down
 ```
+
+API docs are at http://localhost:8000/docs while the stack runs.
 
 ## Milestones
 
 | # | Milestone | Status |
 |---|---|---|
-| M0 | Repo foundation: tooling, CI, ADRs | in progress |
-| M1 | Vertical slice: simulator -> Kafka -> TimescaleDB -> API | planned |
+| M0 | Repo foundation: tooling, CI, ADRs | done |
+| M1 | Vertical slice: simulator -> Kafka -> TimescaleDB -> API | in review |
 | M2 | Cisco telemetry dataset ingestion and EDA | planned |
 | M3 | Spark Structured Streaming features | planned |
 | M4 | Device health state machine and observability | planned |
