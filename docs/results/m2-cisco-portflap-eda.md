@@ -42,7 +42,7 @@ Labels come from the dataset's case file, which gives start and end to the minut
 | pf-2 transceiver_pull | leaf3 HundredGigE0/0/0/8 | 17:21 | 17:21:01 | +1 s | 17:23:13 | 0 | 34 (36) |
 | pf-3 admin_down | spine2 HundredGigE0/0/0/8 | 17:28 | 17:27:59 | -0 s | 17:30:06 | 0 | 62 (64) |
 | pf-4 admin_down | leaf3 HundredGigE0/0/0/8 | 17:35 | 17:34:14 | -46 s | 17:38:43 | 0 | 34 (36) |
-| pf-5 fiber_pull | leaf3 HundredGigE0/0/0/30 | 17:43 | 17:42:01 | -58 s | 17:43:46 | 0 | 36 (36) |
+| pf-5 fiber_pull | leaf3 HundredGigE0/0/0/30 | 17:43 | 17:46:04 | +184 s | none | 0 | 36 (36) |
 | pf-6 fiber_pull | rswA5 Ethernet1/30 | 17:48 | not a telemetry device | | | | |
 
 ## Observations that shape later milestones
@@ -55,4 +55,4 @@ Labels come from the dataset's case file, which gives start and end to the minut
 
 ## Adapter throughput (single process, informational)
 
-Parsing and validating 8,039,477 events took 75.9 s (105,875 events/s) on x86_64 with 4 vCPUs, Python 3.12.3. This is CSV parsing plus Pydantic validation only, not an end-to-end pipeline benchmark.
+Parsing and validating 8,039,477 events took 73.4 s (109,519 events/s) on x86_64 with 4 vCPUs, Python 3.12.3. This is CSV parsing plus Pydantic validation only, not an end-to-end pipeline benchmark.

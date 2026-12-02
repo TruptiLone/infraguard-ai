@@ -28,7 +28,7 @@
 - **Detection vs prediction.** These events are operator actions (pulled optics, shutdowns).
   Telemetry shows them as they happen, so we can measure detection delay but not lead time.
 - **Label precision.** The case file gives minutes in local time. Observed changes appear up to
-  58 s before the labelled minute, which is rounding plus clock differences, not the model
+  46 s before the labelled minute, which is rounding plus clock differences, not the model
   "seeing the future". Evaluation in M5 must use tolerance windows.
 - **Data licences.** CDLA-Permissive-1.0 allows use, modification and sharing with the licence
   text and attribution. We commit only a 32-row fixture with attribution, and fetch the rest.
