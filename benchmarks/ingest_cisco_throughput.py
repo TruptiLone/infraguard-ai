@@ -5,7 +5,9 @@ database:
 
     docker compose down -v
     INFRAGUARD_HEALTH_CLOCK=data docker compose up -d --scale simulator=0
-    uv run python benchmarks/ingest_cisco_throughput.py > docs/results/m4-ingest-cisco.md
+    uv run python benchmarks/ingest_cisco_throughput.py > docs/results/ingest-cisco-copy.md
+
+(`docs/results/m4-ingest-cisco.md` is the earlier run with one INSERT per row.)
 
 Every number in the output is measured by this script on the machine that runs it.
 """
@@ -69,11 +71,11 @@ def main() -> None:
     peak_lag = prom(f"max_over_time(infraguard_ingest_consumer_lag_messages[{window}])")
 
     w = sys.stdout.write
-    w("# M4 results: ingest throughput on the Cisco port-flap data\n\n")
+    w("# Ingest throughput on the Cisco port-flap data (COPY writes)\n\n")
     w(
         f"Produced by `benchmarks/ingest_cisco_throughput.py` on {datetime.now(UTC):%Y-%m-%d}. "
         f"Machine: {platform.machine()}, {os.cpu_count()} vCPUs. Single Kafka broker, one "
-        "ingest worker (batch size 500, one row per INSERT), TimescaleDB, all in Docker on the "
+        "ingest worker (batch size 500, COPY into a staging table then one INSERT ... SELECT per batch), TimescaleDB, all in Docker on the "
         "same host.\n\n"
     )
     w("| Measure | Value |\n|---|---:|\n")
