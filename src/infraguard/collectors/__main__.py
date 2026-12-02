@@ -19,10 +19,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--source", default="cisco-ie-portflap")
     parser.add_argument("--limit-rows", type=int)
     parser.add_argument("--kafka", action="store_true", help="publish to Kafka instead of stdout")
+    parser.add_argument(
+        "--file-order",
+        action="store_true",
+        help="emit in CSV order (grouped by sensor path) instead of event-time order",
+    )
     args = parser.parse_args(argv)
 
     replay = CiscoTelemetryReplay(args.path, source=args.source)
-    events = replay.events(limit_rows=args.limit_rows)
+    if args.file_order or args.limit_rows is not None:
+        events = replay.events(limit_rows=args.limit_rows)
+    else:
+        events = replay.time_ordered_events()
     if args.kafka:
         from infraguard.common.settings import get_settings
         from infraguard.simulator.__main__ import publish_to_kafka

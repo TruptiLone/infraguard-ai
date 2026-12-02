@@ -99,5 +99,29 @@ services:
       kafka-init: { condition: service_completed_successfully }
     restart: unless-stopped
 
+  # Spark feature job. Opt-in because it needs ~2 GB RAM: `docker compose --profile streaming up`.
+  spark-features:
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile.streaming
+    image: infraguard-streaming:dev
+    profiles: ["streaming"]
+    environment:
+      INFRAGUARD_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      INFRAGUARD_DATABASE_URL: postgresql://infraguard@timescaledb:5432/infraguard
+      INFRAGUARD_DATABASE_PASSWORD: ${INFRAGUARD_DATABASE_PASSWORD:-local-dev-only}
+      INFRAGUARD_CHECKPOINT_DIR: /data/checkpoints
+      INFRAGUARD_PARQUET_DIR: /data/raw-parquet
+      SPARK_MASTER: local[2]
+    volumes: ["sparkdata:/data"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      kafka-init: { condition: service_completed_successfully }
+    deploy:
+      resources:
+        limits: { memory: 2g }
+    restart: unless-stopped
+
 volumes:
   pgdata:
+  sparkdata:

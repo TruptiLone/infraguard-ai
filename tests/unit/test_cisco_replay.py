@@ -1,4 +1,5 @@
 import gzip
+import itertools
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
@@ -99,3 +100,12 @@ def test_reads_gzip_and_limits_rows(tmp_path: Path) -> None:
 def test_cli_stdout(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["cisco-ie", str(FIXTURE), "--limit-rows", "2"]) == 0
     assert len(capsys.readouterr().out.splitlines()) == 4  # 2 fib rows x 2 metrics
+
+
+def test_time_ordered_replay_is_sorted_and_complete() -> None:
+    file_order = list(CiscoTelemetryReplay(FIXTURE).events())
+    ordered = list(CiscoTelemetryReplay(FIXTURE).time_ordered_events())
+    # The fixture, like the real file, is grouped by path, so file order goes backwards.
+    assert any(b.event_time < a.event_time for a, b in itertools.pairwise(file_order))
+    assert all(a.event_time <= b.event_time for a, b in itertools.pairwise(ordered))
+    assert sorted(e.event_id for e in ordered) == sorted(e.event_id for e in file_order)

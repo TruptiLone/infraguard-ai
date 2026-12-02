@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import csv
 import gzip
+import heapq
 import io
 import math
 from collections import Counter
@@ -173,6 +174,32 @@ class CiscoTelemetryReplay:
                     return
                 self.stats.rows += 1
                 for event in self._row_events(row):
+                    self.stats.events += 1
+                    yield event
+
+    def time_ordered_events(self) -> Iterator[TelemetryEvent]:
+        """Events in event-time order, the way a live device stream delivers them.
+
+        The CSV is grouped by encoding path (all FIB rows, then all data-rate rows, ...),
+        so file order jumps back up to an hour at each new path. A streaming job with a
+        watermark would drop most of that as late data. Each path's rows are time-sorted,
+        so a k-way merge of one cursor per path restores global order in constant memory.
+        Rows with unknown paths are skipped without being counted in this mode.
+        """
+        streams = [self._path_events(path) for path in PATHS]
+        yield from heapq.merge(*streams, key=lambda e: e.event_time)
+
+    def _path_events(self, path: str) -> Iterator[TelemetryEvent]:
+        last: datetime | None = None
+        with _open(self.path) as fh:
+            for row in csv.DictReader(fh):
+                if row.get("EncodingPath") != path:
+                    continue
+                self.stats.rows += 1
+                for event in self._row_events(row):
+                    if last is not None and event.event_time < last:
+                        raise ValueError(f"{path} rows are not time-sorted; cannot merge")
+                    last = event.event_time
                     self.stats.events += 1
                     yield event
 

@@ -1,11 +1,11 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format typecheck test test-unit test-integration check clean up down logs demo data eda replay-cisco
+.PHONY: help install lint format typecheck test test-unit test-integration check clean up down logs demo data eda replay-cisco up-streaming bench-spark
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
 
-install: ## Install pinned dependencies and git hooks
-	uv sync --frozen
+install: ## Install pinned dependencies (incl. Spark extra) and git hooks
+	uv sync --frozen --all-extras
 	uv run pre-commit install
 
 lint: ## Lint and check formatting
@@ -35,8 +35,11 @@ clean: ## Remove caches
 up: ## Build and start the local stack (Kafka, TimescaleDB, ingest, API, simulator)
 	docker compose up -d --build
 
+up-streaming: ## Start the stack plus the Spark feature job (needs ~2 GB more RAM)
+	docker compose --profile streaming up -d --build
+
 down: ## Stop the stack and delete its volumes
-	docker compose down -v
+	docker compose --profile streaming down -v
 
 logs: ## Follow service logs
 	docker compose logs -f ingest api simulator
@@ -55,3 +58,8 @@ eda: data ## Regenerate the M2 dataset analysis report
 replay-cisco: data ## Replay the Cisco port-flap dataset into the running stack's Kafka
 	INFRAGUARD_KAFKA_BOOTSTRAP_SERVERS=localhost:29092 uv run python -m infraguard.collectors \
 		cisco-ie data/raw/cisco-ie-portflap/portflaptypes.csv.gz --kafka
+
+bench-spark: data ## Run the Spark feature job on Cisco data (stack must be up) and write the M3 results
+	uv run python benchmarks/spark_cisco_features.py > docs/results/m3-spark-features-cisco.md
+	uv run python benchmarks/spark_cisco_features.py --file-order \
+		> docs/results/m3-spark-features-cisco-file-order.md
