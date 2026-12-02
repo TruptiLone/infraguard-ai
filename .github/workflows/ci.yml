@@ -1,9 +1,11 @@
 name: CI
 
+# Every pushed branch is tested, so a branch is green before its PR is opened;
+# PRs from this repo show the push run's checks. Manual re-runs via workflow_dispatch.
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches: ["**"]
+  workflow_dispatch:
 
 permissions:
   contents: read
