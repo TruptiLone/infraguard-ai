@@ -1,0 +1,22 @@
+# One image for every InfraGuard service; the compose `command` picks the entry point.
+# Multi-stage: build deps with uv, ship a slim runtime that runs as a non-root user.
+
+FROM python:3.12-slim AS build
+RUN pip install --no-cache-dir uv==0.5.11
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
+WORKDIR /app
+COPY pyproject.toml uv.lock README.md ./
+RUN uv sync --frozen --no-dev --no-install-project
+COPY src ./src
+RUN uv sync --frozen --no-dev
+
+FROM python:3.12-slim AS runtime
+RUN useradd --create-home --uid 10001 infraguard
+WORKDIR /app
+COPY --from=build --chown=infraguard:infraguard /app /app
+COPY --chown=infraguard:infraguard alembic.ini ./
+COPY --chown=infraguard:infraguard migrations ./migrations
+ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
+USER infraguard
+EXPOSE 8000
+CMD ["python", "-m", "infraguard.api"]

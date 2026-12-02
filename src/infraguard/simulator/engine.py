@@ -70,15 +70,22 @@ class Simulator:
             for sc in self.scenarios
         ]
 
-    def events(self, steps: int) -> Iterator[TelemetryEvent]:
-        """Yield events for ``steps`` sampling intervals, in time order then device order."""
+    def steps(self, count: int) -> Iterator[tuple[int, list[TelemetryEvent]]]:
+        """Yield ``(step, events)`` for each sampling interval; state carries across steps."""
         states = {
             d.device_id: _DeviceState(rng=random.Random(f"{self.seed}:{d.device_id}"))  # noqa: S311
             for d in self.topology.devices
         }
-        for step in range(steps):
+        for step in range(count):
+            batch: list[TelemetryEvent] = []
             for device in self.topology.devices:
-                yield from self._device_step(device, states[device.device_id], step)
+                batch.extend(self._device_step(device, states[device.device_id], step))
+            yield step, batch
+
+    def events(self, steps: int) -> Iterator[TelemetryEvent]:
+        """Yield events for ``steps`` sampling intervals, in time order then device order."""
+        for _, batch in self.steps(steps):
+            yield from batch
 
     # -- internals ---------------------------------------------------------------------
 

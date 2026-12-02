@@ -34,3 +34,30 @@ jobs:
         run: uv run mypy
       - name: Unit tests
         run: uv run pytest -m "not integration" --cov --cov-report=term-missing
+
+  integration:
+    name: Integration tests (Kafka + TimescaleDB containers)
+    runs-on: ubuntu-latest
+    needs: check
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+      - name: Install Python
+        run: uv python install 3.12
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Integration tests
+        run: uv run pytest -m integration -v
+
+  docker:
+    name: Build container image
+    runs-on: ubuntu-latest
+    needs: check
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -f deploy/docker/Dockerfile -t infraguard:ci .
