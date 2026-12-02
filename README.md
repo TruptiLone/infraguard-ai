@@ -8,8 +8,9 @@ through an API and Grafana dashboards. It is a portfolio project built to produc
 engineering standards: versioned schemas, idempotent processing, tested failure handling,
 CI on every push, and benchmarks that report only measured numbers.
 
-> Status: **M2, real telemetry.** The local stack ingests both the seeded simulator and a public
-> Cisco IOS-XR telemetry dataset (8.0 million events, 15 devices). Later milestones are planned,
+> Status: **M3, stream processing.** The local stack ingests the seeded simulator and a public
+> Cisco IOS-XR telemetry dataset (8.0 million events, 15 devices), and a Spark Structured
+> Streaming job computes per-series features and 1-minute rollups. Later milestones are planned,
 > not built.
 
 ## Key findings
@@ -20,6 +21,10 @@ Measured while building, with evidence and decisions in [docs/OBSERVATIONS.md](d
   byte counters showed it in **10 s**, so detection uses counter-derived rates.
 - The `carrier-transitions` (link flap) counter never changed on any of **638** interfaces, so
   flaps are detected from interface state and BGP session counts instead.
+- Replaying the dataset in file order made the stream job drop **55%** of rows as late, because
+  the file is grouped by sensor path; replaying in event-time order dropped **0**.
+- On real outages a z-score on traffic caught **1 of 5** labelled events; a simple level rule
+  flagged all 5 but fired on 53 of 68 interfaces in an hour. Picking a detector is M5's job.
 - A crash between the database write and the Kafka offset commit produced **0** duplicate rows
   (tested), thanks to deterministic event IDs.
 
@@ -30,16 +35,17 @@ flowchart LR
   SIM[Simulator / dataset replay] --> K[Kafka KRaft]
   GNMI[gNMI collector - M8] -.-> K
   K --> ING[Ingest consumer - M1]
-  K -.-> SP[Spark Structured Streaming - M3]
+  K --> SP[Spark Structured Streaming - M3]
   SP -.-> ML[ML + topology correlation - M5..M8]
   ING --> DB[(TimescaleDB)]
-  SP -.-> DB
+  SP --> DB
+  SP --> PQ[(Parquet archive)]
   ML -.-> DB
   DB --> API[FastAPI]
   DB -.-> G[Grafana - M4]
 ```
 
-Solid lines are the first vertical slice (M1); dotted lines arrive in later milestones.
+Solid lines are built (M1-M3); dotted lines arrive in later milestones.
 
 ## Quick start
 
@@ -61,6 +67,7 @@ API docs are at http://localhost:8000/docs while the stack runs.
 make data           # fetch + SHA-256 verify the Cisco port-flap dataset
 make replay-cisco   # stream it through Kafka into TimescaleDB
 make eda            # regenerate docs/results/m2-cisco-portflap-eda.md
+make bench-spark    # run the Spark feature job on it (stack up) -> docs/results/m3-*
 ```
 
 Dataset: [cisco-ie/telemetry](https://github.com/cisco-ie/telemetry), scenario 4, used under
@@ -73,15 +80,16 @@ CDLA-Permissive-1.0. Findings so far are in
 |---|---|---|
 | M0 | Repo foundation: tooling, CI, ADRs | done |
 | M1 | Vertical slice: simulator -> Kafka -> TimescaleDB -> API | done |
-| M2 | Cisco telemetry dataset ingestion and EDA | in review |
-| M3 | Spark Structured Streaming features | planned |
+| M2 | Cisco telemetry dataset ingestion and EDA | done |
+| M3 | Spark Structured Streaming features | in review |
 | M4 | Device health state machine and observability | planned |
 | M5 | Detection baseline and ML with MLflow | planned |
 | M6 | Optical degradation study | planned |
-| M7 | Topology incident correlation | planned |
+| M7 | Topology incident correlation, incident workflows on Temporal | planned |
 | M8 | gNMI collection (Containerlab) and config security | planned |
 | M9 | Kubernetes, security hardening, CI/CD | planned |
 | M10 | Reliability experiments, load tests, AWS validation | planned |
+| M11 | AgenticOps: specialist agents over the API, human-approved fixes | planned |
 
 ## Repository layout
 
