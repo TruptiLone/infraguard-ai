@@ -8,8 +8,20 @@ through an API and Grafana dashboards. It is a portfolio project built to produc
 engineering standards: versioned schemas, idempotent processing, tested failure handling,
 CI on every push, and benchmarks that report only measured numbers.
 
-> Status: **M1, first vertical slice.** Simulator, Kafka, ingest with DLQ, TimescaleDB and the
-> read API run locally with `make up`. Later milestones are planned, not built.
+> Status: **M2, real telemetry.** The local stack ingests both the seeded simulator and a public
+> Cisco IOS-XR telemetry dataset (8.0 million events, 15 devices). Later milestones are planned,
+> not built.
+
+## Key findings
+
+Measured while building, with evidence and decisions in [docs/OBSERVATIONS.md](docs/OBSERVATIONS.md):
+
+- The router's own traffic-rate field took **71 s** to show a port outage; a rate computed from
+  byte counters showed it in **10 s**, so detection uses counter-derived rates.
+- The `carrier-transitions` (link flap) counter never changed on any of **638** interfaces, so
+  flaps are detected from interface state and BGP session counts instead.
+- A crash between the database write and the Kafka offset commit produced **0** duplicate rows
+  (tested), thanks to deterministic event IDs.
 
 ## Architecture (local MVP)
 
@@ -43,13 +55,25 @@ make down
 
 API docs are at http://localhost:8000/docs while the stack runs.
 
+### Real data
+
+```bash
+make data           # fetch + SHA-256 verify the Cisco port-flap dataset
+make replay-cisco   # stream it through Kafka into TimescaleDB
+make eda            # regenerate docs/results/m2-cisco-portflap-eda.md
+```
+
+Dataset: [cisco-ie/telemetry](https://github.com/cisco-ie/telemetry), scenario 4, used under
+CDLA-Permissive-1.0. Findings so far are in
+[docs/results/m2-cisco-portflap-eda.md](docs/results/m2-cisco-portflap-eda.md).
+
 ## Milestones
 
 | # | Milestone | Status |
 |---|---|---|
 | M0 | Repo foundation: tooling, CI, ADRs | done |
-| M1 | Vertical slice: simulator -> Kafka -> TimescaleDB -> API | in review |
-| M2 | Cisco telemetry dataset ingestion and EDA | planned |
+| M1 | Vertical slice: simulator -> Kafka -> TimescaleDB -> API | done |
+| M2 | Cisco telemetry dataset ingestion and EDA | in review |
 | M3 | Spark Structured Streaming features | planned |
 | M4 | Device health state machine and observability | planned |
 | M5 | Detection baseline and ML with MLflow | planned |

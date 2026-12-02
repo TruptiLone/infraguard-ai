@@ -1,0 +1,26 @@
+{
+  "name": "cisco-ie-portflap",
+  "description": "Cisco Innovation Edge public telemetry dataset, scenario 4: port state changes (transceiver pull, admin shutdown, fiber pull) on a 15-device IOS-XR leaf-spine lab.",
+  "source_repository": "https://github.com/cisco-ie/telemetry",
+  "source_commit": "e2bd39fbafd0a6d716d5a34f1a2fe41e40b3bb86",
+  "license": "CDLA-Permissive-1.0",
+  "license_url": "https://cdla.io/permissive-1-0/",
+  "attribution": "Cisco Innovation Edge, cisco-ie/telemetry. Used under CDLA-Permissive-1.0. No affiliation with Cisco is implied.",
+  "files": [
+    {
+      "path": "4/portflaptypes.csv.gz",
+      "local_path": "data/raw/cisco-ie-portflap/portflaptypes.csv.gz",
+      "url": "https://raw.githubusercontent.com/cisco-ie/telemetry/e2bd39fbafd0a6d716d5a34f1a2fe41e40b3bb86/4/portflaptypes.csv.gz",
+      "sha256": "f02318255d2d305711fd51d60d410a1b2c942dd3f411bc4906ddb43544702849",
+      "bytes": 24553366
+    }
+  ],
+  "format": {
+    "layout": "wide CSV, one row per (YANG encoding path, device, timestamp, interface or node); columns not applicable to a path are empty",
+    "time_column": "time (integer nanoseconds since Unix epoch, UTC)",
+    "device_column": "Producer",
+    "sample_interval_seconds": 5,
+    "case_file_timezone": "America/Los_Angeles (PDT, UTC-7) per the dataset's case file"
+  },
+  "labels": "data/labels/cisco_portflap_events.csv"
+}
