@@ -24,6 +24,11 @@ from infraguard.api.models import (
     FleetHealth,
     FleetHealthItem,
     HealthTransition,
+    IncidentAction,
+    IncidentAlert,
+    IncidentDetail,
+    IncidentList,
+    IncidentSummary,
     MetricPoint,
     MetricSeries,
 )
@@ -195,5 +200,46 @@ def create_app(
             key=lambda r: (STATE_ORDER[r["state"]], r["since"], r["device_id"]),
         )
         return FleetHealth(counts=counts, attention=[FleetHealthItem(**r) for r in attention])
+
+    @app.get("/api/v1/incidents")
+    def list_incidents(
+        p: PoolDep,
+        state: Annotated[str | None, Query(pattern="^(open|resolved|merged)$")] = None,
+        limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    ) -> IncidentList:
+        with p.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT incident_id, state, root_device, first_seen, last_seen, resolved_at, "
+                "merged_into, devices, alert_count FROM incidents "
+                "WHERE %(state)s::text IS NULL OR state = %(state)s "
+                "ORDER BY last_seen DESC, incident_id LIMIT %(limit)s",
+                {"state": state, "limit": limit},
+            )
+            return IncidentList(items=[IncidentSummary(**r) for r in cur.fetchall()])
+
+    @app.get("/api/v1/incidents/{incident_id}")
+    def incident(incident_id: str, p: PoolDep) -> IncidentDetail:
+        with p.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT incident_id, state, root_device, first_seen, last_seen, resolved_at, "
+                "merged_into, devices, alert_count FROM incidents WHERE incident_id = %s",
+                (incident_id,),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise HTTPException(404, f"no incident {incident_id}")
+            cur.execute(
+                "SELECT alert_id, device_id, component_id, kind, at, detail FROM incident_alerts "
+                "WHERE incident_id = %s ORDER BY at, alert_id LIMIT 1000",
+                (incident_id,),
+            )
+            alerts = [IncidentAlert(**r) for r in cur.fetchall()]
+            cur.execute(
+                "SELECT at, actor, action, detail FROM incident_actions "
+                "WHERE incident_id = %s ORDER BY at, id LIMIT 1000",
+                (incident_id,),
+            )
+            actions = [IncidentAction(**r) for r in cur.fetchall()]
+        return IncidentDetail(**row, alerts=alerts, actions=actions)
 
     return app

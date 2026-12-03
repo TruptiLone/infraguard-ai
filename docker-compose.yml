@@ -100,6 +100,20 @@ services:
       migrate: { condition: service_completed_successfully }
     restart: unless-stopped
 
+  correlation:
+    <<: *app
+    command: ["python", "-m", "infraguard.correlation"]
+    environment:
+      INFRAGUARD_DATABASE_URL: postgresql://infraguard@timescaledb:5432/infraguard
+      INFRAGUARD_DATABASE_PASSWORD: ${INFRAGUARD_DATABASE_PASSWORD:-local-dev-only}
+      INFRAGUARD_LOG_LEVEL: INFO
+      INFRAGUARD_HEALTH_CLOCK: ${INFRAGUARD_HEALTH_CLOCK:-wall}
+      # Empty: correlation only. `--profile workflows` sets it, and new incidents start a workflow.
+      INFRAGUARD_TEMPORAL_ADDRESS: ${INFRAGUARD_TEMPORAL_ADDRESS:-}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+
   simulator:
     <<: *app
     command: ["python", "-m", "infraguard.simulator", "--kafka", "--realtime", "--steps", "0"]
@@ -128,6 +142,34 @@ services:
     deploy:
       resources:
         limits: { memory: 2g }
+    restart: unless-stopped
+
+  # Incident workflows (ADR-015). Opt-in: `INFRAGUARD_TEMPORAL_ADDRESS=temporal:7233
+  # docker compose --profile workflows up`. Dev server with in-memory state: local lab only.
+  temporal:
+    image: temporalio/temporal:1.5.1
+    profiles: ["workflows"]
+    command: ["server", "start-dev", "--ip", "0.0.0.0"]
+    ports: ["7233:7233", "8233:8233"]  # gRPC, web UI
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "localhost:7233"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  worker:
+    <<: *app
+    profiles: ["workflows"]
+    command: ["python", "-m", "infraguard.workflows", "worker"]
+    environment:
+      INFRAGUARD_DATABASE_URL: postgresql://infraguard@timescaledb:5432/infraguard
+      INFRAGUARD_DATABASE_PASSWORD: ${INFRAGUARD_DATABASE_PASSWORD:-local-dev-only}
+      INFRAGUARD_LOG_LEVEL: INFO
+      INFRAGUARD_TEMPORAL_ADDRESS: temporal:7233
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      temporal: { condition: service_healthy }
     restart: unless-stopped
 
   prometheus:
