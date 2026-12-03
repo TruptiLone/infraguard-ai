@@ -47,6 +47,9 @@ Measured while building, with evidence and decisions in [docs/OBSERVATIONS.md](d
   produced exactly **1** config diff entry. The real devices also exposed two bugs our own lab
   device could not: root-path Get answers that overwrote each other, and a policy verdict from
   reading a vendor model as OpenConfig.
+- On a kind cluster in CI, replacing both API pods under steady load answered **1,641 of 1,641**
+  requests; NetworkPolicies stopped unlabelled pods from even connecting to TimescaleDB and
+  Kafka, and Kafka refused each service everything outside its role (tested).
 - A crash between the database write and the Kafka offset commit produced **0** duplicate rows
   (tested), thanks to deterministic event IDs.
 - One ingest worker stored the 8.0 M-event dataset at **3,282 events/s** with one INSERT per
@@ -87,7 +90,7 @@ flowchart LR
   P --> G
 ```
 
-Solid lines are built (M1-M8); dotted arrows into later-milestone boxes are planned. The
+Solid lines are built (M1-M9); dotted arrows into later-milestone boxes are planned. The
 `metrics` arrows are Prometheus scrapes.
 
 ## Quick start

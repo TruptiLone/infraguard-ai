@@ -54,3 +54,13 @@
 8. Trivy fails the build only on vulnerabilities that have a fix. What is the reasoning, and
    what is the risk?
 9. What does kind not tell you about running this on a real cluster?
+
+## What we measured (2026-12-03)
+On a 2-vCPU GitHub runner with one kind node ([results](../results/m9-kubernetes.md)):
+- From `kubectl apply` to all 10 simulated devices readable through the API: **83 s**.
+- Replacing both API pods under steady load: **1,641 of 1,641** requests answered, in 11 s.
+- NetworkPolicies: an unlabelled pod's connection to TimescaleDB or Kafka timed out; a
+  labelled one connected. Pod Security rejected a root pod at the API server.
+- The image scan's first real catch was a Debian package in the base image (fixed by
+  upgrading packages at build time); its only Python-side finding was in Rust source the
+  temporalio wheel ships but never runs, which we traced and removed rather than ignored.
