@@ -91,7 +91,11 @@ async def capabilities(target: Target, timeout: float = 10) -> list[str]:
         resp = await stub.Capabilities(
             gnmi_pb2.CapabilityRequest(), metadata=metadata(target), timeout=timeout
         )
-    return [gnmi_pb2.Encoding.Name(e) for e in resp.supported_encodings]
+    known = set(gnmi_pb2.Encoding.values())
+    # Devices may list vendor encodings the gNMI spec does not define: report their numbers.
+    return [
+        gnmi_pb2.Encoding.Name(e) if e in known else f"vendor-{e}" for e in resp.supported_encodings
+    ]
 
 
 async def wait_ready(targets: list[Target], timeout: float) -> dict[str, list[str]]:

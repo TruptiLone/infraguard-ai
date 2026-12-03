@@ -42,6 +42,7 @@ jobs:
         env:
           INFRAGUARD_GNMI_PASSWORD: "NokiaSrl1!"  # SR Linux's public lab default
         run: |
+          set -o pipefail
           uv run python benchmarks/gnmi_collector.py targets lab/targets.json \
             --seconds 60 --sample 10 \
             --oob-device leaf-01 \
