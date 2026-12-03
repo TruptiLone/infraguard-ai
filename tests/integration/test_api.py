@@ -12,6 +12,7 @@ from infraguard.common.db import make_pool
 from infraguard.common.settings import Settings
 from infraguard.ingest.repository import write_batch
 from infraguard.simulator import Simulator, build_leaf_spine
+from tests.integration import API_HEADERS
 
 pytestmark = pytest.mark.integration
 
@@ -22,7 +23,7 @@ T0 = datetime(2026, 1, 1, tzinfo=UTC)
 def client(migrated: Settings, conn: psycopg.Connection[Any]) -> Any:
     write_batch(conn, list(Simulator(build_leaf_spine(), start=T0).events(6)))  # 6 steps = 60 s
     app = create_app(migrated, make_pool, clock=lambda: T0 + timedelta(seconds=90))
-    with TestClient(app) as c:
+    with TestClient(app, headers=API_HEADERS) as c:
         yield c
 
 
@@ -67,3 +68,16 @@ def test_range_too_wide_is_rejected(client: TestClient) -> None:
         params={"start": T0.isoformat(), "end": (T0 + timedelta(days=3)).isoformat()},
     )
     assert r.status_code == 422
+
+
+def test_not_ready_until_the_schema_is_migrated(
+    client: TestClient, conn: psycopg.Connection[Any]
+) -> None:
+    (head,) = conn.execute("SELECT version_num FROM alembic_version").fetchone()  # type: ignore[misc]
+    conn.execute("UPDATE alembic_version SET version_num = 'older'")
+    try:
+        r = client.get("/health/ready")
+        assert (r.status_code, r.json()["dependency"], r.json()["at"]) == (503, "schema", "older")
+    finally:
+        conn.execute("UPDATE alembic_version SET version_num = %s", (head,))
+    assert client.get("/health/ready").status_code == 200

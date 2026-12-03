@@ -18,8 +18,8 @@ restored, and the idempotent sinks absorb any re-run micro-batch.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -114,6 +114,8 @@ class JobConfig:
     idle_series_timeout: timedelta = timedelta(minutes=30)
     starting_offsets: str = "earliest"
     max_offsets_per_trigger: int = 200_000
+    # TLS and SASL for the Kafka source (``infraguard.common.kafka.spark_options``).
+    kafka_options: Mapping[str, str] = field(default_factory=dict)
 
 
 def build_spark(app_name: str = "infraguard-features", master: str = "local[*]") -> SparkSession:
@@ -137,6 +139,7 @@ def read_events(spark: SparkSession, cfg: JobConfig) -> DataFrame:
         .option("subscribe", cfg.topic)
         .option("startingOffsets", cfg.starting_offsets)
         .option("maxOffsetsPerTrigger", cfg.max_offsets_per_trigger)
+        .options(**cfg.kafka_options)
         .load()
     )
     parsed = raw.select(F.from_json(F.col("value").cast("string"), EVENT_JSON_SCHEMA).alias("e"))

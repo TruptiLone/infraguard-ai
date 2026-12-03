@@ -1,0 +1,84 @@
+# Kafka -> TimescaleDB. Two consumers share the 6 partitions; offsets are committed after
+# the database commit, so a pod killed mid-batch only causes re-delivery (ADR-003).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ingest
+  labels: { app.kubernetes.io/name: ingest }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app.kubernetes.io/name: ingest }
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ingest
+        infraguard.io/db-client: "true"
+        infraguard.io/kafka-client: "true"
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9108"
+    spec:
+      serviceAccountName: infraguard
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: wait-for-schema
+          image: infraguard
+          command: ["python", "-m", "infraguard.common.schema", "wait", "--timeout", "600"]
+          envFrom: [{ configMapRef: { name: infraguard-config } }]
+          env:
+            - name: INFRAGUARD_DATABASE_PASSWORD
+              valueFrom: { secretKeyRef: { name: infraguard-db, key: password } }
+          resources:
+            requests: { cpu: 20m, memory: 96Mi }
+            limits: { memory: 192Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+      containers:
+        - name: ingest
+          image: infraguard
+          command: ["python", "-m", "infraguard.ingest"]
+          ports: [{ name: metrics, containerPort: 9108 }]
+          envFrom:
+            - configMapRef: { name: infraguard-config }
+            - configMapRef: { name: infraguard-kafka-client }
+          env:
+            - name: INFRAGUARD_DATABASE_PASSWORD
+              valueFrom: { secretKeyRef: { name: infraguard-db, key: password } }
+            - { name: INFRAGUARD_KAFKA_USERNAME, value: ingest }
+            - name: INFRAGUARD_KAFKA_PASSWORD
+              valueFrom: { secretKeyRef: { name: kafka-users, key: ingest } }
+          livenessProbe:  # the consume loop beats after every batch, even an empty one
+            exec: { command: ["python", "-m", "infraguard.common.heartbeat", "--max-age", "60"] }
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: ca, mountPath: /certs, readOnly: true }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+        - name: ca
+          secret: { secretName: kafka-tls, items: [{ key: ca.pem, path: ca.pem }] }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: ingest
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: ingest }

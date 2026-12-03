@@ -20,6 +20,7 @@ from infraguard.simulator import build_leaf_spine
 from infraguard.topology import FabricGraph
 from infraguard.workflows.activities import IncidentActivities
 from infraguard.workflows.contracts import AuditEntry, Proposal
+from tests.integration import API_HEADERS
 
 pytestmark = pytest.mark.integration
 
@@ -127,7 +128,7 @@ def test_activities_and_incident_api(conn: psycopg.Connection[Any], migrated: Se
     acts.apply_remediation(proposal)
 
     app = create_app(migrated, make_pool)
-    with TestClient(app) as client:
+    with TestClient(app, headers=API_HEADERS) as client:
         listed = client.get("/api/v1/incidents", params={"state": "open"}).json()["items"]
         assert [i["incident_id"] for i in listed] == [iid]
         assert client.get("/api/v1/incidents", params={"state": "resolved"}).json() == {"items": []}

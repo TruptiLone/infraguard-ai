@@ -15,6 +15,7 @@ import psycopg
 from prometheus_client import Counter as PromCounter
 from prometheus_client import Gauge, Histogram
 
+from infraguard.common.heartbeat import beat
 from infraguard.health import repository as repo
 from infraguard.health.state import HealthConfig, HealthState, advance, assess
 
@@ -113,4 +114,5 @@ class HealthService:
                 self.evaluate_once()
             except psycopg.OperationalError:
                 log.exception("health evaluation failed; retrying next interval")
+            beat()
             self._stop.wait(interval_s)

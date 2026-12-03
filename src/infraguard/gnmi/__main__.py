@@ -17,6 +17,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from infraguard.common.heartbeat import beat
+from infraguard.common.kafka import client_config
 from infraguard.common.logging import configure_logging
 from infraguard.common.settings import get_settings
 from infraguard.gnmi.collector import Session, SessionConfig, Sink, TargetStatus
@@ -27,13 +29,13 @@ log = logging.getLogger(__name__)
 
 
 class KafkaSink:
-    def __init__(self, bootstrap: str, topic: str) -> None:
+    def __init__(self, kafka: dict[str, str], topic: str) -> None:
         from confluent_kafka import Producer
 
         self.topic = topic
         self.producer = Producer(
             {
-                "bootstrap.servers": bootstrap,
+                **kafka,
                 "enable.idempotence": True,
                 "acks": "all",
                 "linger.ms": 20,
@@ -71,7 +73,7 @@ async def collect(stdout: bool) -> int:
     if stdout:
         sink = _stdout_sink
     else:
-        kafka = KafkaSink(settings.kafka_bootstrap_servers, settings.topic_telemetry_raw)
+        kafka = KafkaSink(client_config(settings), settings.topic_telemetry_raw)
         sink = kafka
     sessions = [Session(t, sink, cfg) for t in targets]
     stop = asyncio.Event()
@@ -91,6 +93,7 @@ async def collect(stdout: bool) -> int:
                     await asyncio.to_thread(save_status, conn, statuses)
                 except Exception:  # the collector keeps streaming if the DB is away
                     log.exception("could not save collector status")
+                beat()
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(stop.wait(), settings.gnmi_status_flush_s)
             await asyncio.to_thread(save_status, conn, [s.status for s in sessions])

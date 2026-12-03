@@ -26,6 +26,7 @@ import psycopg
 from confluent_kafka import Consumer, Producer
 from prometheus_client import Counter, Gauge, Histogram
 
+from infraguard.common.heartbeat import beat
 from infraguard.ingest.parse import Invalid, parse_message
 from infraguard.ingest.repository import write_batch
 from infraguard.schemas import TelemetryEvent
@@ -171,3 +172,4 @@ class IngestService:
     def run(self) -> None:
         while not self._stop.is_set():
             self.process_batch()
+            beat()

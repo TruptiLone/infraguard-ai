@@ -1,0 +1,62 @@
+# Default deny for incoming traffic; each data store only accepts the pods labelled as its
+# clients. A compromised pod without the label cannot even open a connection to them.
+# (Egress stays open; the threat model lists egress policies as the next step.)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: timescaledb-clients
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: timescaledb } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { infraguard.io/db-client: "true" } } }]
+      ports: [{ port: 5432, protocol: TCP }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kafka-clients
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: kafka } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { infraguard.io/kafka-client: "true" } } }]
+      ports: [{ port: 9092, protocol: TCP }]
+---
+# The API is the only service meant to be reached from outside the namespace (an ingress
+# controller or a port-forward). It authenticates every data request itself (API keys).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-http
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: api } }
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: 8000, protocol: TCP }]
+---
+# Prometheus (pods labelled infraguard.io/scraper, in any namespace) may scrape metrics.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: metrics-scrape
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [ingest, health, correlation, simulator]
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {}
+          podSelector: { matchLabels: { infraguard.io/scraper: "true" } }
+      ports: [{ port: 9108, protocol: TCP }]

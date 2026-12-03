@@ -27,6 +27,7 @@ import psycopg
 from confluent_kafka.admin import AdminClient, NewTopic
 
 from infraguard.collectors.cisco_ie import CiscoTelemetryReplay
+from infraguard.common.kafka import client_config, spark_options
 from infraguard.common.settings import Settings
 from infraguard.simulator.__main__ import publish_to_kafka
 from infraguard.streaming.features_job import JobConfig, build_spark, start_queries
@@ -49,7 +50,8 @@ def main() -> None:
     )
     args = ap.parse_args()
 
-    settings = Settings(_env_file=None, kafka_bootstrap_servers=args.bootstrap)
+    # Kafka security (TLS, SCRAM user, CA) comes from .env: see .env.example (admin creates topics).
+    settings = Settings(kafka_bootstrap_servers=args.bootstrap)
     password = os.environ.get("INFRAGUARD_DATABASE_PASSWORD", "local-dev-only")
     topic = f"bench-cisco-{uuid.uuid4().hex[:6]}"
     devices = set(args.devices)
@@ -58,11 +60,11 @@ def main() -> None:
     source = replay.events() if args.file_order else replay.time_ordered_events()
     events = [e for e in source if e.device_id in devices]
     # Compose Kafka has topic auto-creation off, like a production cluster.
-    admin = AdminClient({"bootstrap.servers": settings.kafka_bootstrap_servers})
+    admin = AdminClient(client_config(settings))
     for fut in admin.create_topics([NewTopic(topic, 6, 1)]).values():
         fut.result(30)
     t0 = time.perf_counter()
-    publish_to_kafka(events, settings.kafka_bootstrap_servers, topic)
+    publish_to_kafka(events, client_config(settings), topic)
     t_publish = time.perf_counter() - t0
 
     with psycopg.connect(settings.database_url, password=password, autocommit=True) as conn:
@@ -78,6 +80,7 @@ def main() -> None:
         parquet_dir=str(work / "parquet"),
         db_conninfo=settings.database_url,
         db_password=password,
+        kafka_options=spark_options(settings),
     )
     t0 = time.perf_counter()
     dropped_by_watermark: dict[str, int] = {}

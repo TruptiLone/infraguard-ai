@@ -1,0 +1,19 @@
+# Non-secret settings shared by every service. Passwords and keys live in Secrets (overlay).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: infraguard-config
+data:
+  INFRAGUARD_ENVIRONMENT: kubernetes
+  INFRAGUARD_LOG_LEVEL: INFO
+  INFRAGUARD_DATABASE_URL: postgresql://infraguard@timescaledb:5432/infraguard
+  INFRAGUARD_HEARTBEAT_FILE: /tmp/heartbeat
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: infraguard-kafka-client
+data:
+  INFRAGUARD_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  INFRAGUARD_KAFKA_SECURITY_PROTOCOL: SASL_SSL
+  INFRAGUARD_KAFKA_CA_FILE: /certs/ca.pem

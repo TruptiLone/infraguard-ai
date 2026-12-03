@@ -11,6 +11,7 @@ import pytest
 from confluent_kafka import Consumer, Producer
 from prometheus_client import REGISTRY
 
+from infraguard.common.kafka import client_config
 from infraguard.common.settings import Settings
 from infraguard.ingest.service import IngestService
 from infraguard.simulator import Simulator, build_leaf_spine
@@ -28,7 +29,7 @@ def sim_events() -> list[Any]:
 def make_consumer(settings: Settings, topic: str, group: str) -> Consumer:
     c = Consumer(
         {
-            "bootstrap.servers": settings.kafka_bootstrap_servers,
+            **client_config(settings),
             "group.id": group,
             "enable.auto.commit": False,
             "auto.offset.reset": "earliest",
@@ -43,9 +44,7 @@ def make_service(
 ) -> IngestService:
     return IngestService(
         consumer=make_consumer(settings, topic, group),
-        dlq_producer=Producer(
-            {"bootstrap.servers": settings.kafka_bootstrap_servers, "acks": "all"}
-        ),
+        dlq_producer=Producer({**client_config(settings), "acks": "all"}),
         conn=conn,
         dlq_topic=dlq,
         batch_size=200,

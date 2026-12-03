@@ -32,13 +32,12 @@ def main(argv: list[str] | None = None) -> int:
     else:
         events = replay.time_ordered_events()
     if args.kafka:
+        from infraguard.common.kafka import client_config
         from infraguard.common.settings import get_settings
         from infraguard.simulator.__main__ import publish_to_kafka
 
         settings = get_settings()
-        sent = publish_to_kafka(
-            events, settings.kafka_bootstrap_servers, settings.topic_telemetry_raw
-        )
+        sent = publish_to_kafka(events, client_config(settings), settings.topic_telemetry_raw)
         print(f"published {sent:,} events from {replay.stats.rows:,} rows", file=sys.stderr)
     else:
         for e in events:

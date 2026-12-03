@@ -1,0 +1,49 @@
+# Demo data source for the kind cluster: the seeded simulator, publishing as "producer".
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: simulator
+  labels: { app.kubernetes.io/name: simulator }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: simulator }
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: simulator
+        infraguard.io/kafka-client: "true"
+    spec:
+      serviceAccountName: infraguard
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: simulator
+          image: infraguard
+          command: ["python", "-m", "infraguard.simulator", "--kafka", "--realtime", "--steps", "0"]
+          envFrom:
+            - configMapRef: { name: infraguard-config }
+            - configMapRef: { name: infraguard-kafka-client }
+          env:
+            - { name: INFRAGUARD_KAFKA_USERNAME, value: producer }
+            - name: INFRAGUARD_KAFKA_PASSWORD
+              valueFrom: { secretKeyRef: { name: kafka-users, key: producer } }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: ca, mountPath: /certs, readOnly: true }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+        - name: ca
+          secret: { secretName: kafka-tls, items: [{ key: ca.pem, path: ca.pem }] }

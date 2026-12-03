@@ -17,6 +17,7 @@ from infraguard.health.state import HealthConfig, HealthState
 from infraguard.ingest.repository import write_batch
 from infraguard.schemas import MetricType, TelemetryEvent
 from infraguard.simulator import FaultKind, Scenario, Simulator, build_leaf_spine
+from tests.integration import API_HEADERS
 
 pytestmark = pytest.mark.integration
 
@@ -125,7 +126,7 @@ def test_recovery_after_fault_clears(fleet: psycopg.Connection[Any]) -> None:
 def test_health_api(fleet: psycopg.Connection[Any], migrated: Settings) -> None:
     HealthService(fleet, HealthConfig(), wall_clock=lambda: NOW).evaluate_once()
     app = create_app(migrated, make_pool, clock=lambda: NOW)
-    with TestClient(app) as client:
+    with TestClient(app, headers=API_HEADERS) as client:
         body = client.get("/api/v1/health").json()
         assert body["counts"] == {"fault_detected": 1, "degraded": 2, "unknown": 1, "healthy": 6}
         assert body["attention"][0]["device_id"] == "spine-01"

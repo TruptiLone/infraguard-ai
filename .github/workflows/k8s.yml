@@ -1,0 +1,72 @@
+name: Kubernetes (kind)
+
+# Deploys the kind overlay into a fresh kind cluster and checks what the manifests promise:
+# probes, API keys, NetworkPolicies, Pod Security, the PDB and a zero-error rolling restart.
+# Results go to the job summary and an artifact.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "deploy/**"
+      - "src/**"
+      - "migrations/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "benchmarks/k8s_checks.py"
+      - ".github/workflows/k8s.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: k8s-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kind:
+    name: Deploy to kind and check
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+      - name: Install Python and dependencies
+        run: |
+          uv python install 3.12
+          uv sync --frozen --extra gnmi
+      - uses: helm/kind-action@v1.10.0
+        with:
+          version: v0.27.0
+          node_image: kindest/node:v1.32.2
+          cluster_name: infraguard
+      - name: Build the image and load it into kind
+        run: |
+          docker build -f deploy/docker/Dockerfile -t infraguard:ci .
+          kind load docker-image infraguard:ci --name infraguard
+      - name: Generate secrets (random passwords, API key, CA)
+        run: deploy/k8s/overlays/kind/make-secrets.sh
+      - name: Deploy and check
+        run: |
+          set -o pipefail
+          uv run python benchmarks/k8s_checks.py --overlay deploy/k8s/overlays/kind | tee k8s-results.md
+          cat k8s-results.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Cluster state
+        if: always()
+        run: |
+          nproc; free -m
+          kubectl -n infraguard get pods,jobs,pdb,networkpolicy -o wide | tee -a k8s-state.txt
+          kubectl -n infraguard top pods 2>/dev/null | tee -a k8s-state.txt || true
+          for p in $(kubectl -n infraguard get pods -o name); do
+            echo "== $p" >> k8s-state.txt
+            kubectl -n infraguard logs "$p" --all-containers --tail=40 >> k8s-state.txt 2>&1 || true
+          done
+          kubectl -n infraguard get events --sort-by=.lastTimestamp | tail -60 >> k8s-state.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k8s-results
+          path: |
+            k8s-results.md
+            k8s-state.txt

@@ -13,6 +13,7 @@ from testcontainers.kafka import KafkaContainer
 from testcontainers.postgres import PostgresContainer
 
 from infraguard.common.settings import Settings
+from tests.integration import API_KEY_ENTRY
 
 pytestmark = pytest.mark.integration
 
@@ -43,6 +44,7 @@ def settings(kafka: str, pg: PostgresContainer) -> Settings:
         kafka_bootstrap_servers=kafka,
         database_url=f"postgresql://infraguard@{host}:{port}/infraguard",
         database_password="test",  # type: ignore[arg-type]
+        api_keys=[API_KEY_ENTRY],  # type: ignore[list-item]
     )
 
 

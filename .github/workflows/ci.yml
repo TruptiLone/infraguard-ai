@@ -67,7 +67,56 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build service image
         run: docker build -f deploy/docker/Dockerfile -t infraguard:ci .
+      # Fail on HIGH or CRITICAL vulnerabilities that have a fixed version available: those
+      # we can act on now. Unfixed ones are listed in the SBOM scan report, not hidden.
+      - name: Scan the service image for vulnerabilities (Trivy)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: infraguard:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: SBOM of the service image (CycloneDX)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: infraguard:ci
+          format: cyclonedx
+          output: sbom-infraguard.cdx.json
       - name: Validate Prometheus config and alert rules
         run: make check-monitoring
       - name: Build streaming image
         run: docker build -f deploy/docker/Dockerfile.streaming -t infraguard-streaming:ci .
+      # Report only: the Spark image carries the JVM ecosystem's dependency tree, and its
+      # findings are tracked rather than blocking every push (threat model).
+      - name: Scan the streaming image (report only)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: infraguard-streaming:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom-infraguard.cdx.json
+
+  manifests:
+    name: Kubernetes manifests (schema and misconfiguration checks)
+    runs-on: ubuntu-latest
+    needs: check
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render with Kustomize and validate against the Kubernetes 1.32 schema
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+            | tar xz kubeconform
+          kubectl kustomize deploy/k8s/base > rendered.yaml
+          ./kubeconform -strict -summary -kubernetes-version 1.32.2 rendered.yaml
+      - name: Misconfiguration scan (Trivy)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: config
+          scan-ref: rendered.yaml
+          severity: HIGH,CRITICAL
+          exit-code: "1"
