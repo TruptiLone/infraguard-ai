@@ -59,6 +59,7 @@ def conn(migrated: Settings) -> Iterator[psycopg.Connection[Any]]:
     with psycopg.connect(migrated.database_url, password="test", autocommit=True) as c:
         c.execute(
             "TRUNCATE metrics, devices, device_health, device_health_transitions, "
-            "anomaly_scores, incidents, incident_alerts, incident_actions"
+            "anomaly_scores, incidents, incident_alerts, incident_actions, gnmi_targets, "
+            "config_snapshots, config_baselines, security_findings"
         )
         yield c

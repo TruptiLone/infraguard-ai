@@ -57,6 +57,17 @@ class Settings(BaseSettings):
     temporal_namespace: str = Field(default="default")
     temporal_task_queue: str = Field(default="infraguard-incidents")
 
+    gnmi_targets_path: str = Field(
+        default="lab/targets.json", description="Devices to stream from and to snapshot"
+    )
+    gnmi_sample_interval_s: float = Field(default=10.0, gt=0)
+    gnmi_stale_after_s: float | None = Field(
+        default=None, description="Unset = three sample intervals"
+    )
+    gnmi_status_flush_s: float = Field(default=10.0, gt=0)
+    security_interval_s: float = Field(default=300.0, gt=0)
+    security_stale_after_s: float = Field(default=90.0, gt=0)
+
     api_max_range_hours: int = Field(default=24, ge=1)
     api_max_limit: int = Field(default=5_000, ge=1)
 
