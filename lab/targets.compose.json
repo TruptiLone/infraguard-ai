@@ -1,0 +1,35 @@
+{
+  "defaults": {
+    "username": "admin",
+    "password_env": "INFRAGUARD_GNMI_PASSWORD",
+    "profile": "openconfig",
+    "tls": "insecure",
+    "site_id": "dc-east"
+  },
+  "targets": [
+    {
+      "device_id": "spine-01",
+      "address": "gnmi-lab:57400"
+    },
+    {
+      "device_id": "spine-02",
+      "address": "gnmi-lab:57401"
+    },
+    {
+      "device_id": "leaf-01",
+      "address": "gnmi-lab:57402"
+    },
+    {
+      "device_id": "leaf-02",
+      "address": "gnmi-lab:57403"
+    },
+    {
+      "device_id": "leaf-03",
+      "address": "gnmi-lab:57404"
+    },
+    {
+      "device_id": "leaf-04",
+      "address": "gnmi-lab:57405"
+    }
+  ]
+}

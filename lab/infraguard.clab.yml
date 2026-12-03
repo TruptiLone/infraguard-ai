@@ -17,13 +17,13 @@ topology:
   nodes:
     spine-01:
       kind: nokia_srlinux
-      type: ixr-d3l
+      type: ixrd3l
     leaf-01:
       kind: nokia_srlinux
-      type: ixr-d2l
+      type: ixrd2l
     leaf-02:
       kind: nokia_srlinux
-      type: ixr-d2l
+      type: ixrd2l
   links:
     - endpoints: ["leaf-01:e1-49", "spine-01:e1-1"]
     - endpoints: ["leaf-02:e1-49", "spine-01:e1-2"]

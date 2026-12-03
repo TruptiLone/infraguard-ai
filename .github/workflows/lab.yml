@@ -62,4 +62,4 @@ jobs:
           path: lab-results.md
       - name: Destroy the lab
         if: always()
-        run: sudo containerlab destroy -t lab/infraguard.clab.yml --cleanup
+        run: sudo containerlab destroy -t lab/infraguard.clab.yml --cleanup || true
