@@ -48,7 +48,7 @@ jobs:
             --oob-device leaf-01 \
             --oob-cmd "sudo docker exec clab-infraguard-{device} sr_cli --candidate-mode --commit-at-end 'set / interface ethernet-1/49 description changed-out-of-band'" \
             --restart-device leaf-02 \
-            --restart-cmd "sudo docker restart clab-infraguard-{device}" \
+            --restart-cmd "sudo docker exec clab-infraguard-{device} sr_cli 'tools system app-management application mgmt_server restart'" \
             | tee lab-results.md
           cat lab-results.md >> "$GITHUB_STEP_SUMMARY"
       - name: Node resources

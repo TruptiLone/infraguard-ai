@@ -96,6 +96,7 @@ class LabDevice:
         seed: int = 0,
         default_interval: float = 10.0,
         clock: Callable[[], float] = time.time,
+        root_answers: bool = False,
     ) -> None:
         self.device_id = device_id
         self.interfaces = list(interfaces)
@@ -103,6 +104,7 @@ class LabDevice:
         self.password = password
         self.default_interval = default_interval
         self.clock = clock
+        self.root_answers = root_answers  # answer Get at path "/" with the container inside
         self.rng = random.Random(f"{seed}:{device_id}")  # noqa: S311 - simulation
         self.config = baseline_config(device_id, self.interfaces)
         self.up = dict.fromkeys(self.interfaces, True)
@@ -259,6 +261,9 @@ class _Servicer(gnmi_pb2_grpc.gNMIServicer):  # type: ignore[misc]
             value = self.d.config_subtree(path)
             if value is None:
                 await context.abort(grpc.StatusCode.NOT_FOUND, f"no data at {path}")
+            if self.d.root_answers:  # as SR Linux does: path "/", container named inside
+                key = next(k for k in self.d.config if k.split(":", 1)[-1] == path[0].name)
+                p, value = gnmi_pb2.Path(), {key: value}
             updates.append(
                 gnmi_pb2.Update(
                     path=p, val=gnmi_pb2.TypedValue(json_ietf_val=json.dumps(value).encode())

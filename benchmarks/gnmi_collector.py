@@ -119,8 +119,9 @@ async def stream(targets: list[Target], cfg: SessionConfig, seconds: float) -> l
 async def config_phase(targets: list[Target]) -> None:
     w("**Configuration snapshots** (Get, read twice 2 s apart)\n\n")
     w(
-        "| Device | Hash | Same hash on re-read | Size | Policy: violation / pass / unknown |\n"
-        "|---|---|---|---:|---|\n"
+        "| Device | Sections | Hash | Same hash on re-read | Size | "
+        "Policy: violation / pass / unknown |\n"
+        "|---|---|---|---|---:|---|\n"
     )
     for t in targets:
         paths = list(t.profile.config_paths)
@@ -129,11 +130,12 @@ async def config_phase(targets: list[Target]) -> None:
             await asyncio.sleep(2)
             b = await get_config(t, paths)
         except Exception as e:
-            w(f"| {t.device_id} | Get failed: {type(e).__name__}: {str(e)[:80]} | | | |\n")
+            w(f"| {t.device_id} | Get failed: {type(e).__name__}: {str(e)[:80]} | | | | |\n")
             continue
-        outcomes = Counter(str(r.outcome) for r in evaluate(canonical(a)))
+        results = evaluate(canonical(a), t.profile.name)
+        outcomes = Counter(str(r.outcome) for r in results)
         w(
-            f"| {t.device_id} | `{config_hash(a)[:12]}` | {config_hash(a) == config_hash(b)} | "
+            f"| {t.device_id} | {', '.join(sorted(a))} | `{config_hash(a)[:12]}` | {config_hash(a) == config_hash(b)} | "
             f"{len(dumps(a)):,} B | {outcomes['violation']} / {outcomes['pass']} / "
             f"{outcomes['unknown']} |\n"
         )

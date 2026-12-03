@@ -148,8 +148,8 @@ OPENCONFIG = Profile(
 
 _SRL_STATS = "/interface[name=*]/statistics/"
 
-# Nokia SR Linux native model. Paths from the SR Linux YANG model; the Containerlab job in CI
-# is what confirms them on a real image (docs/results/m8-*).
+# Nokia SR Linux native model. Confirmed on SR Linux 24.10.1 by the Containerlab job in CI
+# (docs/results/m8-gnmi-collector.md).
 SRL_NATIVE = Profile(
     name="srl-native",
     subscriptions=(
@@ -165,6 +165,7 @@ SRL_NATIVE = Profile(
         _rule(_SRL_STATS + "out-error-packets", "interface_out_errors", _C, "errors", "name"),
         _rule(_SRL_STATS + "in-discarded-packets", "interface_in_drops", _C, "packets", "name"),
         _rule(_SRL_STATS + "out-discarded-packets", "interface_out_drops", _C, "packets", "name"),
+        _rule(_SRL_STATS + "in-fcs-error-packets", "interface_crc_errors", _C, "errors", "name"),
         _rule("/interface[name=*]/oper-state", "interface_oper_up", _G, "bool", "name", up_down),
         _rule(
             "/platform/control[slot=*]/cpu[index=*]/total/instant",

@@ -93,6 +93,7 @@ class SecurityService:
         started = datetime.now(UTC)
         now = self.clock()
         fetched = asyncio.run(self._snapshots())
+        by_id = {t.device_id: t for t in self.targets}
         baselines = repo.baselines(self.conn)
         found: list[F.Finding] = []
         evaluated: dict[str, set[str]] = {}
@@ -148,7 +149,7 @@ class SecurityService:
                         },
                     )
                 )
-            for r in evaluate(config):
+            for r in evaluate(config, by_id[device_id].profile.name):
                 if r.outcome is Outcome.VIOLATION:
                     found.append(
                         F.Finding(device_id, F.POLICY, r.rule, r.severity, r.summary, {"hash": h})

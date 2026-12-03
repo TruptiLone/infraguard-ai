@@ -14,7 +14,7 @@ import grpc
 from pygnmi.spec.v080 import gnmi_pb2, gnmi_pb2_grpc
 
 from infraguard.gnmi.mapping import decode
-from infraguard.gnmi.paths import Path, from_proto, to_proto, to_text
+from infraguard.gnmi.paths import Path, from_proto, strip_module, to_proto, to_text
 from infraguard.gnmi.target import Target
 
 AUTH_CODES = frozenset({grpc.StatusCode.UNAUTHENTICATED, grpc.StatusCode.PERMISSION_DENIED})
@@ -80,7 +80,15 @@ async def get_config(target: Target, paths: list[Path], timeout: float = 30) -> 
     out: dict[str, Any] = {}
     for n in resp.notification:
         for u in n.update:
-            out[to_text(from_proto(n.prefix, u.path))] = decode(u.val)
+            path, value = from_proto(n.prefix, u.path), decode(u.val)
+            if not path and isinstance(value, dict):
+                # Some devices (SR Linux) answer every Get at the root, with the requested
+                # container inside the JSON. Key it by that container, or the answers to
+                # /system and /interface would overwrite each other.
+                for k, v in value.items():
+                    out["/" + strip_module(k)] = v
+            else:
+                out[to_text(path)] = value
     return out
 
 

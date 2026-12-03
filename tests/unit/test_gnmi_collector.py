@@ -209,6 +209,13 @@ async def test_tls_modes(tmp_path: Path, cert_name: str, mode: str, streams: boo
         await lab.stop()
 
 
+async def test_get_config_splits_answers_given_at_the_root(lab: Lab) -> None:
+    lab.device.root_answers = True
+    cfg = await get_config(lab.target(), [parse("/system"), parse("/interfaces")])
+    assert sorted(cfg) == ["/interfaces", "/system"]
+    assert cfg["/system"]["ssh-server"]["config"]["enable"] is True
+
+
 async def test_get_config_reads_configuration(lab: Lab) -> None:
     cfg = await get_config(lab.target(), [parse("/system"), parse("/interfaces")])
     assert cfg["/system"]["telnet-server"]["config"]["enable"] is False

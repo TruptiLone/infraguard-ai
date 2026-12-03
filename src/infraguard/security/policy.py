@@ -123,11 +123,21 @@ RULES: tuple[tuple[str, str, Check], ...] = (
 )
 
 
-def evaluate(config: dict[str, Any]) -> list[Result]:
-    """``config`` is a snapshot: ``{"/system": {...}, "/interfaces": {...}}``."""
+def evaluate(config: dict[str, Any], model: str = "openconfig") -> list[Result]:
+    """``config`` is a snapshot: ``{"/system": {...}, "/interfaces": {...}}``.
+
+    The rules read OpenConfig. On any other model every rule is unknown: a vendor model can
+    share a key name with a different shape, and reading it as OpenConfig produced a false
+    violation on SR Linux (docs/results/m8-gnmi-collector.md).
+    """
     system = canonical(config).get("/system")
     out = []
     for name, severity, check in RULES:
+        if model != "openconfig":
+            out.append(
+                Result(name, severity, Outcome.UNKNOWN, f"rules cover OpenConfig, not {model}")
+            )
+            continue
         if not isinstance(system, dict):
             out.append(Result(name, severity, Outcome.UNKNOWN, "no /system configuration"))
             continue

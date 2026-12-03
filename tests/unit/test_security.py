@@ -91,6 +91,8 @@ def test_policy_unknown_when_the_model_does_not_match() -> None:
     srl_native = {"/system": {"name": {"host-name": "leaf-01"}}, "/interface": []}
     assert {r.outcome for r in evaluate(srl_native)} == {Outcome.UNKNOWN}
     assert {r.outcome for r in evaluate({})} == {Outcome.UNKNOWN}
+    # Native models are not read as OpenConfig, even where a key name matches.
+    assert {r.outcome for r in evaluate(BASE, model="srl-native")} == {Outcome.UNKNOWN}
 
 
 def test_finding_ids_are_stable_per_device_kind_and_rule() -> None:
