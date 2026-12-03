@@ -109,8 +109,10 @@ async def run_incident(
         workflows=[IncidentResponseWorkflow],
         activities=world.activities(),
     ):
-        assert await start_incident_workflow(env.client, queue, short(env, iid))
-        handle = env.client.get_workflow_handle(iid)
+        # Use the handle from the start call: on the time-skipping server only that handle
+        # lets time skip while waiting for the result.
+        handle = await start_incident_workflow(env.client, queue, short(env, iid))
+        assert handle is not None
         if decision is not None:
             # Decisions may arrive before the proposal; the first one is kept either way.
             await handle.signal(IncidentResponseWorkflow.decide, decision)
@@ -176,14 +178,13 @@ async def test_one_workflow_per_incident(env: WorkflowEnvironment) -> None:
         workflows=[IncidentResponseWorkflow],
         activities=world.activities(),
     ):
-        assert await start_incident_workflow(env.client, queue, short(env, iid))
-        assert not await start_incident_workflow(env.client, queue, short(env, iid))
-        await env.client.get_workflow_handle(iid).signal(
-            IncidentResponseWorkflow.decide, Decision(False, "trupti")
-        )
-        assert await env.client.get_workflow_handle(iid).result() == "rejected"
+        handle = await start_incident_workflow(env.client, queue, short(env, iid))
+        assert handle is not None
+        assert await start_incident_workflow(env.client, queue, short(env, iid)) is None
+        await handle.signal(IncidentResponseWorkflow.decide, Decision(False, "trupti"))
+        assert await handle.result() == "rejected"
     # Finished workflows keep their ID too: the incident is never handled twice.
-    assert not await start_incident_workflow(env.client, queue, short(env, iid))
+    assert await start_incident_workflow(env.client, queue, short(env, iid)) is None
 
 
 @pytest.mark.asyncio(loop_scope="module")
