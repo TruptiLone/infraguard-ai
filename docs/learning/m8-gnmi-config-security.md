@@ -39,9 +39,17 @@
 - **Unknown is not pass.** A rule that cannot find its setting reports unknown. Treating
   missing data as compliant is how audits miss things.
 
-## What we measured
-See [`docs/results/m8-gnmi-collector.md`](../results/m8-gnmi-collector.md) for the full
-tables; the headline numbers are in the OBSERVATIONS log.
+## What we measured (2026-12-03)
+- **Local lab** (4 vCPUs): 100 devices x 32 interfaces at 1 s sampling produced 15,713
+  events/s using 41% of one core (about 26 ms of CPU per 1,000 events). After all 100 were
+  down for 10 s, sessions were back in median 4.0 s, max 16.1 s.
+- **Nokia SR Linux** in Containerlab (CI runner, 2 vCPUs): 3 of 3 devices streamed with the
+  native profile; 9 metrics mapped, 11 statistics leaves counted as unmapped. A gNMI server
+  restart: streaming again after 6.0 s. An out-of-band interface description change: one diff
+  entry at the right path. Re-reading configurations gave identical hashes.
+- **What real devices taught us**: root-path Get answers, vendor encodings outside the spec,
+  and that rules for one model must not judge another. Each is now a test.
+- Full tables: [`docs/results/m8-gnmi-collector.md`](../results/m8-gnmi-collector.md).
 
 ## Questions to test yourself
 1. Why does the collector reset its backoff only after the first *response*, not after the

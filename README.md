@@ -40,6 +40,11 @@ Measured while building, with evidence and decisions in [docs/OBSERVATIONS.md](d
 - Grouping alerts by a 1-hop radius in a leaf-spine fabric hid **36.8%** of real faults inside
   other faults' incidents (10 faults/h, scripted); grouping alerts that touch the same
   inventory link hid **3.9%** and named the right root device in **1,153 of 1,153** cases.
+- Against real Nokia SR Linux devices (Containerlab in CI), the gNMI collector streamed from
+  **3 of 3** nodes, came back **6.0 s** after a gNMI server restart, and an out-of-band change
+  produced exactly **1** config diff entry. The real devices also exposed two bugs our own lab
+  device could not: root-path Get answers that overwrote each other, and a policy verdict from
+  reading a vendor model as OpenConfig.
 - A crash between the database write and the Kafka offset commit produced **0** duplicate rows
   (tested), thanks to deterministic event IDs.
 - One ingest worker stored the 8.0 M-event dataset at **3,282 events/s** with one INSERT per
