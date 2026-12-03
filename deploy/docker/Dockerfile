@@ -8,7 +8,11 @@ WORKDIR /app
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev --extra workflows --extra gnmi --no-install-project
 COPY src ./src
-RUN uv sync --frozen --no-dev --extra workflows --extra gnmi
+# The temporalio wheel also ships its Rust SDK's source tree (13 MB). Nothing imports it,
+# and its workspace lock lists crates the compiled bridge does not contain (an S3 driver with
+# a vulnerable JSON crate), so the image scan would report code we do not run.
+RUN uv sync --frozen --no-dev --extra workflows --extra gnmi \
+    && rm -rf .venv/lib/python3.12/site-packages/temporalio/bridge/sdk-core
 
 FROM python:3.12-slim AS runtime
 # Pick up Debian security fixes released after the base image was built (the CI Trivy scan
