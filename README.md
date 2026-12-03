@@ -8,7 +8,7 @@ through an API and Grafana dashboards. It is a portfolio project built to produc
 engineering standards: versioned schemas, idempotent processing, tested failure handling,
 CI on every push, and benchmarks that report only measured numbers.
 
-> Status: **M8, gNMI collection and configuration security.** The local stack ingests the seeded simulator and a
+> Status: **M9, Kubernetes, security hardening and CI/CD.** The local stack ingests the seeded simulator and a
 > public Cisco IOS-XR telemetry dataset (8.0 million events, 15 devices), computes per-series
 > features with Spark Structured Streaming, judges every device's health every 10 s, and shows
 > fleet and pipeline health in Grafana. M5 compares rule, statistical and Isolation Forest
@@ -18,7 +18,9 @@ CI on every push, and benchmarks that report only measured numbers.
 > incident's response (evidence, proposal, human approval, dry-run fix, verification) as a
 > Temporal workflow. M8 streams telemetry from devices over gNMI (lab devices locally, Nokia
 > SR Linux in a Containerlab job in CI) and checks every device's configuration against an
-> approved baseline and security policy. Later milestones are planned, not built.
+> approved baseline and security policy. M9 adds API keys, Kafka with TLS, a user per service
+> and least-privilege ACLs, Kubernetes manifests checked on a kind cluster in CI, image
+> vulnerability scans with an SBOM, and a threat model. Later milestones are planned, not built.
 
 ## Key findings
 
@@ -96,12 +98,17 @@ Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), Docker.
 make install            # pinned deps + pre-commit hooks
 make check              # lint, type check, unit tests
 make test-integration   # real Kafka + TimescaleDB in containers
-make up && make demo    # run the stack and query live simulated telemetry and fleet health
+make up && make demo    # dev certs, run the stack, query live telemetry with the local API key
 make down
 ```
 
 While the stack runs: API docs at http://localhost:8000/docs, Grafana at
 http://localhost:3000 (NOC and platform dashboards), Prometheus at http://localhost:9090.
+
+Every `/api/v1` request needs an API key (`X-API-Key`). The local stack trusts the key
+`ig_local_dev-only-key`; make your own with `uv run python -m infraguard.api new-key --name you`
+and put the printed entry in `INFRAGUARD_API_KEYS`. Kafka requires TLS and a password for
+every service; tools you run on your machine read theirs from `.env` (copy `.env.example`).
 
 ### Real data
 
@@ -120,8 +127,8 @@ make optical        # fetch the optical failure datasets and run the M6 study ->
 make up-gnmi            # the stack with gNMI lab devices instead of the simulator, plus
                         # the collector and the config security service
 docker compose --profile gnmi run --rm security python -m infraguard.security approve --all --by <name>
-curl 'localhost:8000/api/v1/security/findings'
-curl 'localhost:8000/api/v1/devices/leaf-01/config'
+curl -H 'X-API-Key: ig_local_dev-only-key' 'localhost:8000/api/v1/security/findings'
+curl -H 'X-API-Key: ig_local_dev-only-key' 'localhost:8000/api/v1/devices/leaf-01/config'
 make lab-gnmi           # measure the collector against 20 local lab devices
 ```
 
@@ -130,12 +137,32 @@ Nokia SR Linux nodes; the `gNMI lab` GitHub Actions workflow deploys it and runs
 against them ([ADR-016](docs/adr/016-gnmi-collector.md),
 [ADR-017](docs/adr/017-config-snapshots-and-findings.md)).
 
+### Kubernetes
+
+```bash
+kind create cluster --name infraguard
+docker build -f deploy/docker/Dockerfile -t infraguard:ci . && kind load docker-image infraguard:ci --name infraguard
+deploy/k8s/overlays/kind/make-secrets.sh   # random passwords, an API key, a private CA
+uv run python benchmarks/k8s_checks.py     # apply the overlay and run the checks below
+```
+
+`deploy/k8s/base` holds every service as plain YAML (Kustomize); the `kind` overlay adds the
+namespace, generated secrets and the simulator. Every pod runs non-root with a read-only
+filesystem under Pod Security `restricted`; NetworkPolicies let only labelled clients reach
+TimescaleDB and Kafka; the API runs 2 replicas behind a disruption budget
+([ADR-018](docs/adr/018-kubernetes-kustomize-kind.md)). The `Kubernetes (kind)` workflow
+deploys it on every change and checks each of those promises from inside the cluster. Images
+are scanned with Trivy on every push and published to GitHub Container Registry with an
+SBOM and provenance from `main`. Authentication and its trade-offs:
+[ADR-019](docs/adr/019-api-keys-and-kafka-auth.md); risks still open:
+[threat model](docs/threat-model.md).
+
 ### Incidents and workflows
 
 ```bash
 make bench-correlation   # scripted fault scenarios -> docs/results/m7-correlation.md
 make up-workflows        # the stack plus a Temporal dev server (UI: http://localhost:8233) and worker
-curl 'localhost:8000/api/v1/incidents?state=open'
+curl -H 'X-API-Key: ig_local_dev-only-key' 'localhost:8000/api/v1/incidents?state=open'
 docker compose run --rm worker python -m infraguard.workflows approve <incident_id> --by <name>
 ```
 
@@ -160,7 +187,7 @@ CDLA-Permissive-1.0. Findings so far are in
 | M6 | Optical degradation study | done |
 | M7 | Topology incident correlation, incident workflows on Temporal | done |
 | M8 | gNMI collection (Containerlab) and config security | in review |
-| M9 | Kubernetes, security hardening, CI/CD | planned |
+| M9 | Kubernetes, security hardening, CI/CD | in review |
 | M10 | Reliability experiments, load tests, AWS validation | planned |
 | M11 | AgenticOps: specialist agents over the API, human-approved fixes | planned |
 
@@ -173,6 +200,7 @@ docs/adr/         architecture decision records
 docs/learning/    concept notes written per milestone
 docs/results/     measured results, each with machine, workload and date
 monitoring/       Prometheus config and alert rules, Grafana dashboards as code
+deploy/           Dockerfiles, Kustomize manifests (k8s/), the Kafka broker scripts
 benchmarks/       scripts that produce docs/results
 ```
 

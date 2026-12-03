@@ -11,7 +11,11 @@ COPY src ./src
 RUN uv sync --frozen --no-dev --extra workflows --extra gnmi
 
 FROM python:3.12-slim AS runtime
-RUN useradd --create-home --uid 10001 infraguard
+# Pick up Debian security fixes released after the base image was built (the CI Trivy scan
+# fails on fixable HIGH/CRITICAL findings; first catch: libzstd CVE-2026-124851).
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10001 infraguard
 WORKDIR /app
 COPY --from=build --chown=infraguard:infraguard /app /app
 COPY --chown=infraguard:infraguard alembic.ini ./

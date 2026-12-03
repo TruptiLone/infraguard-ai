@@ -220,23 +220,44 @@ def main() -> int:
             )
         )
 
-    # Pod Security Admission (restricted) rejects a pod that would run as root.
-    root = kubectl(
-        "run",
-        "probe-root",
-        f"--image={IMAGE}",
-        "--restart=Never",
-        "--overrides",
-        json.dumps({"spec": {"securityContext": {"runAsUser": 0}}}),
-        "--",
-        "id",
+    # Pod Security Admission (restricted) rejects a pod that would run as root, even when
+    # every other restricted setting is in place.
+    root_pod = {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {"name": "probe-root"},
+        "spec": {
+            "restartPolicy": "Never",
+            "securityContext": {
+                "runAsNonRoot": False,
+                "runAsUser": 0,
+                "seccompProfile": {"type": "RuntimeDefault"},
+            },
+            "containers": [
+                {
+                    "name": "probe",
+                    "image": IMAGE,
+                    "command": ["id"],
+                    "securityContext": {
+                        "allowPrivilegeEscalation": False,
+                        "capabilities": {"drop": ["ALL"]},
+                    },
+                }
+            ],
+        },
+    }
+    root = subprocess.run(  # noqa: S603
+        ["kubectl", "-n", NS, "apply", "-f", "-"],  # noqa: S607
+        input=json.dumps(root_pod),
+        capture_output=True,
+        text=True,
         check=False,
-    )
+    ).stderr
     checks.append(
         Check(
-            "Pod Security 'restricted' rejects a root pod",
-            "violates PodSecurity" in root,
-            root.strip().splitlines()[-1][:160],
+            "Pod Security 'restricted' rejects a pod running as root",
+            "violates PodSecurity" in root and "runAsNonRoot" in root,
+            (root.strip().splitlines() or ["created (not rejected)"])[-1][:200],
         )
     )
     kubectl("delete", "pod", "probe-root", "--ignore-not-found", check=False)
