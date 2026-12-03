@@ -42,6 +42,21 @@ class Settings(BaseSettings):
         default="wall", description="'data' judges freshness against the newest event (replays)"
     )
 
+    correlation_interval_s: float = Field(default=10.0, gt=0)
+    correlation_window_s: int = Field(default=120, ge=1)
+    correlation_resolve_after_s: int = Field(default=600, ge=1)
+    correlation_horizon_hours: int = Field(
+        default=24, ge=1, description="How far back alerts are re-correlated each cycle"
+    )
+    inventory_path: str | None = Field(
+        default=None, description="Topology JSON; unset = the simulator's leaf-spine lab"
+    )
+    temporal_address: str | None = Field(
+        default=None, description="host:port of Temporal; unset = no incident workflows"
+    )
+    temporal_namespace: str = Field(default="default")
+    temporal_task_queue: str = Field(default="infraguard-incidents")
+
     api_max_range_hours: int = Field(default=24, ge=1)
     api_max_limit: int = Field(default=5_000, ge=1)
 

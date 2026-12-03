@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format typecheck test test-unit test-integration check clean up down logs demo data eda replay-cisco up-streaming bench-spark dashboards check-monitoring train score data-optical optical
+.PHONY: help install lint format typecheck test test-unit test-integration check clean up down logs demo data eda replay-cisco up-streaming bench-spark dashboards check-monitoring train score data-optical optical bench-correlation up-workflows
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -87,3 +87,9 @@ score: ## Score a raw-telemetry Parquet archive with the champion model (stack m
 	INFRAGUARD_DATABASE_PASSWORD=$(or $(INFRAGUARD_DATABASE_PASSWORD),local-dev-only) \
 		uv run python -m infraguard.ml.score --parquet $(PARQUET_DIR) \
 		--tracking-uri sqlite:///$(CURDIR)/mlflow.db
+
+bench-correlation: ## Measure incident correlation on scripted fault scenarios (M7)
+	uv run python benchmarks/correlation_scenarios.py > docs/results/m7-correlation.md
+
+up-workflows: ## Start the stack plus Temporal and the incident workflow worker (M7)
+	INFRAGUARD_TEMPORAL_ADDRESS=temporal:7233 docker compose --profile workflows up --build -d

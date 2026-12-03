@@ -9,6 +9,7 @@ dependencies = [
     "alembic>=1.14,<2",
     "confluent-kafka>=2.6,<3",
     "fastapi>=0.115,<1",
+    "networkx>=3.3,<4",
     "prometheus-client>=0.21,<1",
     "psycopg-pool>=3.2,<4",
     "psycopg[binary]>=3.2,<4",
@@ -23,6 +24,9 @@ streaming = [
     "pandas>=2.2,<3",
     "pyarrow>=17,<20",
     "pyspark==4.0.1",
+]
+workflows = [
+    "temporalio>=1.9,<2",
 ]
 ml = [
     "mlflow-skinny>=3.1,<4",
@@ -42,6 +46,7 @@ dev = [
     "testcontainers[kafka,postgres]>=4.8",
     "httpx>=0.27",
     "pandas-stubs>=2.2,<2.3",
+    "pytest-asyncio>=0.24,<2",
 ]
 
 [build-system]
@@ -71,12 +76,13 @@ files = ["src"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["sklearn.*"]
+module = ["sklearn.*", "networkx.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
+asyncio_default_fixture_loop_scope = "function"
 markers = [
     "integration: needs Docker (Kafka, TimescaleDB) via Testcontainers",
     "spark: needs Java 17+ and the streaming extra (PySpark)",

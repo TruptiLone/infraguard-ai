@@ -11,6 +11,8 @@ scrape_configs:
     static_configs: [{ targets: ["ingest:9108"] }]
   - job_name: health
     static_configs: [{ targets: ["health:9108"] }]
+  - job_name: correlation
+    static_configs: [{ targets: ["correlation:9108"] }]
   - job_name: api
     metrics_path: /metrics
     static_configs: [{ targets: ["api:8000"] }]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -65,3 +66,40 @@ class FleetHealthItem(BaseModel):
 class FleetHealth(BaseModel):
     counts: dict[str, int]
     attention: list[FleetHealthItem]  # every device that is not healthy, worst first
+
+
+class IncidentSummary(BaseModel):
+    incident_id: str
+    state: str  # open | resolved | merged
+    root_device: str | None
+    first_seen: datetime
+    last_seen: datetime
+    resolved_at: datetime | None
+    merged_into: str | None
+    devices: list[str]
+    alert_count: int
+
+
+class IncidentList(BaseModel):
+    items: list[IncidentSummary]  # newest activity first
+
+
+class IncidentAlert(BaseModel):
+    alert_id: str
+    device_id: str
+    component_id: str | None
+    kind: str
+    at: datetime
+    detail: str
+
+
+class IncidentAction(BaseModel):
+    at: datetime
+    actor: str
+    action: str
+    detail: dict[str, Any]
+
+
+class IncidentDetail(IncidentSummary):
+    alerts: list[IncidentAlert]  # oldest first
+    actions: list[IncidentAction]  # the audit log, oldest first

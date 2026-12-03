@@ -8,13 +8,15 @@ through an API and Grafana dashboards. It is a portfolio project built to produc
 engineering standards: versioned schemas, idempotent processing, tested failure handling,
 CI on every push, and benchmarks that report only measured numbers.
 
-> Status: **M6, optical degradation study.** The local stack ingests the seeded simulator and a
+> Status: **M7, incident correlation and incident workflows.** The local stack ingests the seeded simulator and a
 > public Cisco IOS-XR telemetry dataset (8.0 million events, 15 devices), computes per-series
 > features with Spark Structured Streaming, judges every device's health every 10 s, and shows
 > fleet and pipeline health in Grafana. M5 compares rule, statistical and Isolation Forest
 > detectors under one leakage-free protocol, tracks them in MLflow, and batch-scores interfaces
 > in Spark with a rule fallback. M6 measures detection delay and lead time on a public optical
-> testbed dataset. Later milestones are planned, not built.
+> testbed dataset. M7 groups alerts into incidents over the network topology and runs each
+> incident's response (evidence, proposal, human approval, dry-run fix, verification) as a
+> Temporal workflow. Later milestones are planned, not built.
 
 ## Key findings
 
@@ -33,6 +35,9 @@ Measured while building, with evidence and decisions in [docs/OBSERVATIONS.md](d
 - On an optical testbed, receiver alarms caught injected failures **3-6 s** after they began
   with no false alarms, but gave **no** warning beforehand; during loss of signal the
   transponder reports BER = **0**, so a BER-high alarm missed all 131 hard failures.
+- Grouping alerts by a 1-hop radius in a leaf-spine fabric hid **36.8%** of real faults inside
+  other faults' incidents (10 faults/h, scripted); grouping alerts that touch the same
+  inventory link hid **3.9%** and named the right root device in **1,153 of 1,153** cases.
 - A crash between the database write and the Kafka offset commit produced **0** duplicate rows
   (tested), thanks to deterministic event IDs.
 - One ingest worker stored the 8.0 M-event dataset at **3,282 events/s** with one INSERT per
@@ -52,18 +57,22 @@ flowchart LR
   PQ --> SC[Spark batch scoring - M5]
   MLF[(MLflow registry - M5)] --> SC
   SC --> DB
-  DB -.-> COR[Topology correlation - M7]
+  DB --> COR[Topology correlation - M7]
+  COR --> DB
+  COR -- new incident --> TMP[Temporal incident workflows - M7]
+  TMP -- evidence, audit log --> DB
   DB --> HL[Health service - M4]
   HL --> DB
   DB --> API[FastAPI]
   DB --> G[Grafana - M4]
   ING -. metrics .-> P[Prometheus - M4]
   HL -. metrics .-> P
+  COR -. metrics .-> P
   API -. metrics .-> P
   P --> G
 ```
 
-Solid lines are built (M1-M5); dotted arrows into later-milestone boxes are planned. The
+Solid lines are built (M1-M7); dotted arrows into later-milestone boxes are planned. The
 `metrics` arrows are Prometheus scrapes.
 
 ## Quick start
@@ -92,6 +101,19 @@ make train          # compare detectors, log to MLflow, register the model -> do
 make optical        # fetch the optical failure datasets and run the M6 study -> docs/results/m6-*
 ```
 
+### Incidents and workflows
+
+```bash
+make bench-correlation   # scripted fault scenarios -> docs/results/m7-correlation.md
+make up-workflows        # the stack plus a Temporal dev server (UI: http://localhost:8233) and worker
+curl 'localhost:8000/api/v1/incidents?state=open'
+docker compose run --rm worker python -m infraguard.workflows approve <incident_id> --by <name>
+```
+
+Every open incident gets one response workflow. It waits for a person: no approval within
+4 hours means escalation, and the fix is a dry run until M8 adds config access
+([ADR-015](docs/adr/015-temporal-incident-workflows.md)).
+
 Dataset: [cisco-ie/telemetry](https://github.com/cisco-ie/telemetry), scenario 4, used under
 CDLA-Permissive-1.0. Findings so far are in
 [docs/results/m2-cisco-portflap-eda.md](docs/results/m2-cisco-portflap-eda.md).
@@ -105,9 +127,9 @@ CDLA-Permissive-1.0. Findings so far are in
 | M2 | Cisco telemetry dataset ingestion and EDA | done |
 | M3 | Spark Structured Streaming features | done |
 | M4 | Device health state machine and observability | done |
-| M5 | Detection baseline and ML with MLflow | in review |
-| M6 | Optical degradation study | in review |
-| M7 | Topology incident correlation, incident workflows on Temporal | planned |
+| M5 | Detection baseline and ML with MLflow | done |
+| M6 | Optical degradation study | done |
+| M7 | Topology incident correlation, incident workflows on Temporal | in review |
 | M8 | gNMI collection (Containerlab) and config security | planned |
 | M9 | Kubernetes, security hardening, CI/CD | planned |
 | M10 | Reliability experiments, load tests, AWS validation | planned |
