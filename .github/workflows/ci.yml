@@ -37,6 +37,22 @@ jobs:
       - name: Unit tests
         run: uv run pytest -m "not integration" --cov --cov-report=term-missing
 
+  terraform:
+    name: Terraform format and validate (never applied)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: deploy/terraform/aws
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+
   integration:
     name: Integration tests (Kafka + TimescaleDB containers, Spark)
     runs-on: ubuntu-latest

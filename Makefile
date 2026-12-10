@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format typecheck test test-unit test-integration check clean up down logs demo data eda replay-cisco up-streaming bench-spark dashboards check-monitoring train score data-optical optical bench-correlation up-workflows up-gnmi lab-gnmi certs
+.PHONY: help install lint format typecheck test test-unit test-integration check clean up down logs demo data eda replay-cisco up-streaming bench-spark dashboards check-monitoring train score data-optical optical bench-correlation up-workflows up-gnmi lab-gnmi certs chaos load-test
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -107,3 +107,9 @@ up-gnmi: certs ## Start the stack with gNMI lab devices, the collector and confi
 
 lab-gnmi: ## Measure the collector against local lab devices -> docs/results/m8-gnmi-collector.md
 	uv run python benchmarks/gnmi_collector.py local --devices 20 --interfaces 32 --seconds 60
+
+chaos: ## Failure experiments: broker kill, database outage, consumer kills, Spark kill (~15 min)
+	uv run python benchmarks/chaos.py
+
+load-test: ## Load test: 2,000 events/s for 30 minutes plus API queries (MINUTES=, RATE= to change)
+	uv run python benchmarks/load_test.py --rate $(or $(RATE),2000) --minutes $(or $(MINUTES),30)

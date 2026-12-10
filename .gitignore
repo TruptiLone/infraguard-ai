@@ -24,3 +24,10 @@ lab/targets.local.json
 clab-*/
 deploy/certs/
 deploy/k8s/overlays/kind/secrets/
+
+# Terraform (validated only, never applied)
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfvars
