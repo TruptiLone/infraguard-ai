@@ -12,7 +12,8 @@ stores it as time series, judges every device's health in near real time, detect
 degradation, groups related alerts into incidents using the network topology, and checks
 every device's running configuration against an approved baseline and a security policy.
 Operators use it through a REST API and Grafana dashboards; incident response runs as
-durable, human-approved workflows.
+durable, human-approved workflows, and a crew of read-only AI agents investigates incidents
+and security findings and proposes one fix for a person to approve.
 
 It is built to production engineering standards: versioned event schemas, idempotent
 at-least-once processing, authenticated and least-privilege messaging, Kubernetes manifests
@@ -30,6 +31,7 @@ report only measured numbers.
 - [Technical components](#technical-components)
 - [Benchmarks](#benchmarks)
 - [Reliability](#reliability)
+- [AgenticOps](#agenticops)
 - [Testing and CI](#testing-and-ci)
 - [Kubernetes](#kubernetes)
 - [Security](#security)
@@ -68,6 +70,7 @@ platform that keeps working when its own parts fail.
 | **Correlate** | Alerts grouped into incidents by shared inventory links in a leaf-spine topology, with a ranked root-cause device |
 | **Respond** | One Temporal workflow per incident: gather evidence, propose a fix, wait for human approval, apply (dry run), verify, escalate after 4 h |
 | **Secure config** | Periodic config snapshots over gNMI Get, diffs against an approved baseline, and policy findings by severity |
+| **Investigate (AgenticOps)** | Four specialist agents (telemetry, root cause, config/security, fix) read the API with a read-only key; code checks their proposal; a person approves; every step goes into a hash-chained audit log. New high-severity config findings start an investigation on their own, and an approved restore produces the exact list of paths to put back (dry run) |
 | **Serve** | Authenticated REST API (FastAPI), Grafana NOC and platform dashboards, Prometheus metrics and alert rules |
 
 ## Results at a glance
@@ -118,7 +121,10 @@ flowchart LR
   DB --> COR[Topology correlation]
   COR --> DB
   COR -- new incident --> TMP[Temporal incident<br/>workflows]
+  SEC -- new high finding --> TMP
   TMP --> DB
+  TMP --> AG[Agent crew<br/>read-only]
+  AG -- GET + read key --> API
   DB --> API[REST API<br/>FastAPI]
   DB --> G[Grafana]
   P[Prometheus] --> G
@@ -143,7 +149,8 @@ and replayed without duplicating data (deterministic event IDs and idempotent wr
 | Correlation | NetworkX over the inventory topology | Alerts into incidents, root-cause ranking | [ADR-014](docs/adr/014-topology-incident-correlation.md) |
 | Workflows | Temporal | Durable, human-approved incident response | [ADR-015](docs/adr/015-temporal-incident-workflows.md) |
 | Device telemetry | gNMI (gRPC), Containerlab, Nokia SR Linux | Streaming collection and config snapshots | [ADR-016](docs/adr/016-gnmi-collector.md), [ADR-017](docs/adr/017-config-snapshots-and-findings.md) |
-| API | FastAPI, psycopg 3 pool | Authenticated read API with OpenAPI docs | [ADR-019](docs/adr/019-api-keys-and-kafka-auth.md) |
+| API | FastAPI, psycopg 3 pool | Authenticated read API with OpenAPI docs; one write route (decisions on agent proposals) | [ADR-019](docs/adr/019-api-keys-and-kafka-auth.md) |
+| Agents | Claude (Messages API, tool use), our own loop as Temporal activities | Four specialists, code-enforced guardrails, hash-chained audit, rule fallback | [ADR-021](docs/adr/021-agent-crew-on-temporal.md), [ADR-022](docs/adr/022-agent-guardrails-and-audit.md), [ADR-023](docs/adr/023-self-defending-configuration.md) |
 | Observability | Prometheus, Grafana (dashboards as code) | Pipeline and fleet metrics, 6 alert rules | [ADR-010](docs/adr/010-prometheus-grafana-observability.md) |
 | Deployment | Docker, Kustomize, kind, GHCR | Same manifests locally and in CI; images published with SBOM and provenance | [ADR-018](docs/adr/018-kubernetes-kustomize-kind.md) |
 | Cloud (validated only) | Terraform: EKS, MSK, KMS, Budgets | AWS design checked in CI, never applied | [ADR-020](docs/adr/020-reliability-testing-and-no-cloud-apply.md) |
@@ -184,15 +191,37 @@ Full results: [m10-chaos.md](docs/results/m10-chaos.md). The 30-minute load test
 Each failure mode has a runbook (how you notice, what recovers on its own, what to check, how
 to fix and confirm): [docs/runbooks](docs/runbooks/README.md).
 
+## AgenticOps
+
+A new incident (opt-in: `INFRAGUARD_INCIDENT_RESPONDER=agents`) or a newly opened
+high-severity configuration finding starts an `AgentInvestigationWorkflow` in Temporal:
+
+1. **Gather**: code reads the incident or finding (no model involved).
+2. **Investigate**: the telemetry analyst, root-cause investigator and config/security checker
+   run in parallel, each with only the read tools its job needs, a turn, tool-call and token
+   budget, and a strict report schema.
+3. **Propose**: the fix proposer picks one action from a fixed catalogue.
+4. **Check**: code rejects anything not in the catalogue, any device no evidence showed, a
+   restore without a reported change, a drain of a device that is not the root, or a change
+   without a rollback. A rejected proposal becomes `investigate`, with the reasons.
+5. **Approve**: a person decides (`POST /api/v1/agent-runs/{id}/decision` with a key that
+   has the `write` scope, or the CLI). No answer in 4 hours escalates; nothing defaults to yes.
+6. **Act and verify**: runbook actions are handed to a person; `restore_baseline` records
+   the exact restore plan as a dry run (no device writes yet, [ADR-023](docs/adr/023-self-defending-configuration.md)).
+
+Without an `ANTHROPIC_API_KEY` the same workflow runs and falls back to the M7 rules. Tests
+replay scripted responses in the Messages API format, so CI needs no key and spends nothing.
+No live-model accuracy numbers are published yet: that evaluation needs an approved API budget.
+
 ## Testing and CI
 
-**225 automated tests** (188 unit, 37 integration), plus lint
+**267 automated tests** (222 unit, 45 integration), plus lint
 (ruff), strict type checking (mypy) and pre-commit hooks.
 
 | Level | What it covers | Where |
 |---|---|---|
-| Unit | Schemas, validation, feature maths, health state machine, detectors, correlation, gNMI mapping, API auth, config policy, manifests, dashboards | `tests/unit` |
-| Integration | Real Kafka and TimescaleDB in containers (Testcontainers): end-to-end ingest, crash between write and commit, Kafka TLS + SCRAM + ACL refusals, Spark features and scoring, health, correlation, API, Temporal incident workflow (time-skipping test server) | `tests/integration` |
+| Unit | Schemas, validation, feature maths, health state machine, detectors, correlation, gNMI mapping, API auth, config policy, restore plans, agent loop and guardrails (scripted model), manifests, dashboards | `tests/unit` |
+| Integration | Real Kafka and TimescaleDB in containers (Testcontainers): end-to-end ingest, crash between write and commit, Kafka TLS + SCRAM + ACL refusals, Spark features and scoring, health, correlation, API, Temporal incident and agent workflows (time-skipping test server), self-defending config end to end with lab gNMI devices | `tests/integration` |
 | Real devices | gNMI collector and config security against 3 Nokia SR Linux nodes in Containerlab | `gNMI lab` workflow |
 | Cluster | Deploy to kind; NetworkPolicy, Pod Security, PDB and zero-downtime rollout checks from inside the cluster | `Kubernetes (kind)` workflow |
 | Failure and load | Broker, database, consumer and Spark failures; 30-minute sustained load | `Reliability` workflow |
@@ -240,6 +269,9 @@ version of the platform (EKS, MSK with SCRAM, KMS, budget alerts) is written as 
   [M9 results](docs/results/m9-kubernetes.md#kafka-authentication-and-acls-integration-test-local-docker).
 - **Images:** minimal base, packages upgraded at build, Trivy-scanned, SBOM and provenance.
 - **Configuration security:** device configs checked against a baseline and policy.
+- **Agents:** read-only API key and GET-only client; tool allowlists per role; proposals
+  checked by code against an action catalogue and the evidence; human approval by an
+  authenticated key; append-only, hash-chained audit log enforced by database triggers.
 - Open risks and mitigations: [threat model](docs/threat-model.md).
 
 ## Getting started
@@ -261,7 +293,7 @@ The local stack accepts the API key `ig_local_dev-only-key`; create your own wit
 `INFRAGUARD_API_KEYS`.
 
 <details>
-<summary><b>More: real data, gNMI, incidents, Kubernetes, reliability</b></summary>
+<summary><b>More: real data, gNMI, incidents, agents, Kubernetes, reliability</b></summary>
 
 ### Real data
 
@@ -293,6 +325,19 @@ make bench-correlation   # scripted fault scenarios -> docs/results/m7-correlati
 make up-workflows        # the stack plus Temporal (UI: http://localhost:8233) and a worker
 curl -H 'X-API-Key: ig_local_dev-only-key' 'localhost:8000/api/v1/incidents?state=open'
 docker compose run --rm worker python -m infraguard.workflows approve <incident_id> --by <name>
+```
+
+### AgenticOps
+
+```bash
+make test-agents         # agent loop, guardrails, restore plans (no API key needed)
+# Optional, costs API usage: export ANTHROPIC_API_KEY=...  (without it: rule fallback)
+INFRAGUARD_INCIDENT_RESPONDER=agents make up-workflows
+docker compose run --rm worker python -m infraguard.workflows investigate incident <incident_id>
+curl -H 'X-API-Key: ig_local_dev-only-key' localhost:8000/api/v1/agent-runs/agent-incident-<incident_id>/audit
+curl -X POST -H 'X-API-Key: ig_approver_dev-only-key' -H 'Content-Type: application/json' \
+  -d '{"approved": true, "note": "checked the reports"}' \
+  localhost:8000/api/v1/agent-runs/agent-incident-<incident_id>/decision
 ```
 
 ### Kubernetes (kind)
@@ -327,8 +372,8 @@ make load-test MINUTES=5     # sustained load (default 30 min at 2,000 events/s)
 | M7 | Topology incident correlation, Temporal incident workflows | done |
 | M8 | gNMI collection (Containerlab) and configuration security | done |
 | M9 | Kubernetes, security hardening, CI/CD | done |
-| M10 | Failure experiments, load test, runbooks, AWS design (validated, not applied) | in review |
-| M11 | AgenticOps: specialist agents over the API, human-approved fixes | planned |
+| M10 | Failure experiments, load test, runbooks, AWS design (validated, not applied) | done |
+| M11 | AgenticOps: specialist agents over the API, human-approved fixes, self-defending config | in review |
 
 Each milestone ends with tests, green CI, a results document and a learning note in
 [docs/learning](docs/learning).
@@ -342,7 +387,7 @@ benchmarks/         scripts that produce docs/results (throughput, chaos, load, 
 deploy/             Dockerfiles, Kustomize manifests (k8s/), Kafka broker scripts, Terraform
 monitoring/         Prometheus config and alert rules, Grafana dashboards as code
 lab/                Containerlab topology and gNMI targets
-docs/adr/           architecture decision records (ADR-001 to ADR-020)
+docs/adr/           architecture decision records (ADR-001 to ADR-023)
 docs/results/       measured results, each with machine, workload and date
 docs/runbooks/      one page per failure mode
 docs/learning/      concept notes written per milestone

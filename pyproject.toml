@@ -39,6 +39,10 @@ gnmi = [
     "grpcio>=1.66,<2",
     "pygnmi>=0.8.15,<0.9",
 ]
+agents = [
+    "anthropic>=2.20,<3",
+    "httpx>=0.27,<1",
+]
 
 [dependency-groups]
 dev = [

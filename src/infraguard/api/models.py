@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class Device(BaseModel):
@@ -140,3 +140,30 @@ class DeviceConfigStatus(BaseModel):
     approved_at: datetime | None
     matches_baseline: bool | None  # None when there is no snapshot or no baseline yet
     changes: list[ConfigChange]  # since the baseline; secret values redacted
+
+
+class AgentDecisionRequest(BaseModel):
+    approved: bool
+    note: str = Field(default="", max_length=500)
+
+
+class AgentDecision(BaseModel):
+    run_id: str
+    approved: bool
+    approver: str  # the API key's client name: who decided is authenticated, not typed in
+
+
+class AgentAuditItem(BaseModel):
+    seq: int
+    at: datetime
+    actor: str
+    action: str
+    detail: dict[str, Any]
+    hash: str
+
+
+class AgentAudit(BaseModel):
+    run_id: str
+    items: list[AgentAuditItem]
+    chain_intact: bool
+    first_broken_seq: int | None

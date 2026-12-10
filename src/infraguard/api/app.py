@@ -13,14 +13,20 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from infraguard import __version__
+from infraguard.agents import audit as agent_audit
 from infraguard.api.auth import KeyRing, requires
 from infraguard.api.models import (
+    AgentAudit,
+    AgentAuditItem,
+    AgentDecision,
+    AgentDecisionRequest,
     ConfigChange,
     Device,
     DeviceConfigStatus,
@@ -40,7 +46,7 @@ from infraguard.api.models import (
     SecurityFindingList,
 )
 from infraguard.common.schema import current_revision, head_revision
-from infraguard.common.settings import Settings
+from infraguard.common.settings import ApiKeyConfig, Settings
 from infraguard.security.diff import diff
 
 log = logging.getLogger(__name__)
@@ -54,6 +60,12 @@ LATENCY = Histogram(
     ["method", "route"],
     buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5),
 )
+RUN_ID = r"^agent-(incident|finding)-[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$"
+
+# Sends an approval or rejection to a running agent workflow; raises LookupError if there is
+# no such run. Injected, so the API imports nothing from Temporal unless it is configured.
+DecisionSender = Callable[[str, bool, str, str], Awaitable[None]]
+
 STATE_ORDER = {"fault_detected": 0, "degraded": 1, "unknown": 2, "healthy": 3}
 
 
@@ -63,6 +75,7 @@ def create_app(
     *,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     schema_head: str | None = None,
+    send_decision: DecisionSender | None = None,
 ) -> FastAPI:
     schema_head = schema_head or head_revision()
 
@@ -343,6 +356,44 @@ def create_app(
             ),
             changes=changes,
         )
+
+    @api.get("/agent-runs/{run_id}/audit")
+    def agent_run_audit(
+        run_id: Annotated[str, PathParam(pattern=RUN_ID)], p: PoolDep
+    ) -> AgentAudit:
+        with p.connection() as conn:
+            rows = agent_audit.read(conn, run_id)
+        if not rows:
+            raise HTTPException(404, f"no audit entries for {run_id}")
+        broken = agent_audit.verify(rows)
+        return AgentAudit(
+            run_id=run_id,
+            items=[
+                AgentAuditItem(
+                    seq=r.seq, at=r.at, actor=r.actor, action=r.action, detail=r.detail, hash=r.hash
+                )
+                for r in rows
+            ],
+            chain_intact=broken is None,
+            first_broken_seq=broken,
+        )
+
+    # The only write in the API: a person's decision on an agent proposal. It needs the
+    # write scope, and the approver recorded is the key's client name, so nobody can approve
+    # "as" someone else by typing a different name (ADR-022).
+    @api.post("/agent-runs/{run_id}/decision", status_code=202)
+    async def agent_decision(
+        run_id: Annotated[str, PathParam(pattern=RUN_ID)],
+        body: AgentDecisionRequest,
+        client: Annotated[ApiKeyConfig, Depends(requires(ring, "write"))],
+    ) -> AgentDecision:
+        if send_decision is None:
+            raise HTTPException(503, "workflows are not configured on this API")
+        try:
+            await send_decision(run_id, body.approved, client.name, body.note)
+        except LookupError as e:
+            raise HTTPException(404, f"no running agent workflow {run_id}") from e
+        return AgentDecision(run_id=run_id, approved=body.approved, approver=client.name)
 
     app.include_router(api)
     return app

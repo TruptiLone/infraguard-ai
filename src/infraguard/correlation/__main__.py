@@ -27,6 +27,16 @@ def load_graph(settings: Settings) -> FabricGraph:
 def workflow_starter(settings: Settings) -> OnNewIncident | None:
     if not settings.temporal_address:
         return None
+    if settings.incident_responder == "agents":
+        from infraguard.workflows.client import AgentWorkflowStarter
+
+        start = AgentWorkflowStarter(
+            settings.temporal_address,
+            settings.temporal_namespace,
+            settings.temporal_task_queue,
+            "incident",
+        )
+        return lambda incident: start(incident.incident_id)
     from infraguard.workflows.client import IncidentWorkflowStarter
 
     return IncidentWorkflowStarter(

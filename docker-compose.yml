@@ -102,9 +102,13 @@ services:
     command: ["python", "-m", "infraguard.api"]
     environment:
       <<: *base-env
-      # Only the hash of the local key "ig_local_dev-only-key" (`make demo` sends it). Make
-      # your own with `python -m infraguard.api new-key --name you` (ADR-019).
-      INFRAGUARD_API_KEYS: '[{"name":"local","hash":"sha256:fca97f9e0a80f6833c52f0b38f0a02f003ec4d84322981615dbd78c710fa43cf","scopes":["read"]}]'
+      # Only the hashes of the local dev keys: "ig_local_dev-only-key" (`make demo` sends it),
+      # "ig_agents_dev-only-key" (the M11 agents, read only) and "ig_approver_dev-only-key"
+      # (read + write: may approve agent proposals). Make your own with
+      # `python -m infraguard.api new-key --name you` (ADR-019).
+      INFRAGUARD_API_KEYS: '[{"name":"local","hash":"sha256:fca97f9e0a80f6833c52f0b38f0a02f003ec4d84322981615dbd78c710fa43cf","scopes":["read"]},{"name":"agents","hash":"sha256:d62bf3f39a44790d1094160eb8124f43a29e58c8942c085909771d4cc8d1ec1c","scopes":["read"]},{"name":"approver","hash":"sha256:108999eec1a00007d667a50a05e97ddba3c25cd0c0ec0bdbd13bef9b4f30843d","scopes":["read","write"]}]'
+      # Set by `--profile workflows`: lets POST /api/v1/agent-runs/{id}/decision reach Temporal.
+      INFRAGUARD_TEMPORAL_ADDRESS: ${INFRAGUARD_TEMPORAL_ADDRESS:-}
     ports: ["8000:8000"]
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -129,6 +133,8 @@ services:
       <<: *base-env
       # Empty: correlation only. `--profile workflows` sets it, and new incidents start a workflow.
       INFRAGUARD_TEMPORAL_ADDRESS: ${INFRAGUARD_TEMPORAL_ADDRESS:-}
+      # rules: the M7 workflow; agents: the M11 crew investigates new incidents (ADR-021).
+      INFRAGUARD_INCIDENT_RESPONDER: ${INFRAGUARD_INCIDENT_RESPONDER:-rules}
     depends_on:
       migrate: { condition: service_completed_successfully }
     restart: unless-stopped
@@ -198,6 +204,8 @@ services:
       INFRAGUARD_GNMI_TARGETS_PATH: lab/targets.compose.json
       INFRAGUARD_GNMI_PASSWORD: admin  # lab devices only
       INFRAGUARD_SECURITY_INTERVAL_S: "60"
+      # With workflows on, new high findings start an agent investigation (ADR-023).
+      INFRAGUARD_TEMPORAL_ADDRESS: ${INFRAGUARD_TEMPORAL_ADDRESS:-}
     volumes: ["./lab:/app/lab:ro"]
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -225,6 +233,11 @@ services:
     environment:
       <<: *base-env
       INFRAGUARD_TEMPORAL_ADDRESS: temporal:7233
+      # M11 agents (ADR-021): they read the API with a read-only key. Without
+      # ANTHROPIC_API_KEY the agent workflow still runs and falls back to the M7 rules.
+      INFRAGUARD_AGENT_API_URL: http://api:8000
+      INFRAGUARD_AGENT_API_KEY: ${INFRAGUARD_AGENT_API_KEY:-ig_agents_dev-only-key}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     depends_on:
       migrate: { condition: service_completed_successfully }
       temporal: { condition: service_healthy }

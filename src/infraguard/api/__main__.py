@@ -9,8 +9,42 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from typing import TYPE_CHECKING
 
 from infraguard.api.auth import SCOPES, hash_key, new_key
+
+if TYPE_CHECKING:
+    from infraguard.api.app import DecisionSender
+    from infraguard.common.settings import Settings
+
+
+def decision_sender(settings: Settings) -> DecisionSender | None:
+    """Signals agent workflows in Temporal; None (decisions refused) if it is not configured."""
+    if not settings.temporal_address:
+        return None
+    from temporalio.client import Client
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from infraguard.workflows.contracts import Decision
+
+    address, namespace = settings.temporal_address, settings.temporal_namespace
+    clients: list[Client] = []
+
+    async def send(run_id: str, approved: bool, approver: str, note: str) -> None:
+        if not clients:
+            clients.append(await Client.connect(address, namespace=namespace))
+        try:
+            await (
+                clients[0]
+                .get_workflow_handle(run_id)
+                .signal("decide", Decision(approved, approver, note))
+            )
+        except RPCError as e:
+            if e.status == RPCStatusCode.NOT_FOUND:
+                raise LookupError(run_id) from e
+            raise
+
+    return send
 
 
 def serve() -> int:
@@ -23,7 +57,7 @@ def serve() -> int:
 
     settings = get_settings()
     configure_logging(settings.log_level)
-    app = create_app(settings, make_pool)
+    app = create_app(settings, make_pool, send_decision=decision_sender(settings))
     uvicorn.run(app, host="0.0.0.0", port=8000, log_config=None)  # noqa: S104 - container
     return 0
 

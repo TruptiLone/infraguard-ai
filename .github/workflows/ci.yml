@@ -98,7 +98,8 @@ jobs:
       # we can act on now. The SBOM lists every package, fixed or not.
       - name: Scan the service image for vulnerabilities (Trivy)
         run: |
-          trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 infraguard:ci
+          trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+            --ignorefile /work/.trivyignore.yaml infraguard:ci
       - name: SBOM of the service image (CycloneDX)
         run: trivy image --format cyclonedx --output /work/sbom-infraguard.cdx.json infraguard:ci
       - name: Validate Prometheus config and alert rules
