@@ -1,0 +1,31 @@
+# InfraGuard on Kubernetes (ADR-018). Overlays add the namespace, secrets and image tags:
+#   kubectl apply -k deploy/k8s/overlays/kind
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: infraguard
+    includeSelectors: false
+
+resources:
+  - serviceaccount.yaml
+  - config.yaml
+  - timescaledb.yaml
+  - kafka.yaml
+  - jobs.yaml
+  - api.yaml
+  - ingest.yaml
+  - workers.yaml
+  - network-policies.yaml
+
+configMapGenerator:
+  - name: kafka-scripts
+    files:
+      - kafka/start.sh
+      - kafka/init.sh
+
+images:
+  - name: infraguard
+    newName: ghcr.io/truptilone/infraguard
+    newTag: main

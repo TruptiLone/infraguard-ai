@@ -1,0 +1,7 @@
+# Reviewed exceptions for Trivy. Each one says why it does not apply.
+misconfigurations:
+  - id: AVD-KSV-0109
+    paths: ["rendered.yaml"]
+    statement: >-
+      The kafka-scripts ConfigMap holds the broker start and init scripts. They mention
+      passwords only as variable names; the values come from the kafka-users Secret.

@@ -23,6 +23,7 @@ from infraguard.gnmi.repository import save_status
 from infraguard.gnmi.target import Target
 from infraguard.security import repository as repo
 from infraguard.security.service import SecurityService
+from tests.integration import API_HEADERS
 
 pytestmark = pytest.mark.integration
 
@@ -134,7 +135,7 @@ def test_baseline_drift_policy_and_unreachable(
         "SELECT occurrences FROM security_findings WHERE kind = 'unapproved_change'"
     ).fetchone() == (2,)
 
-    with TestClient(create_app(migrated, make_pool)) as client:
+    with TestClient(create_app(migrated, make_pool), headers=API_HEADERS) as client:
         items = client.get("/api/v1/security/findings").json()["items"]
         assert [(i["device_id"], i["severity"]) for i in items] == [
             ("leaf-01", "high"),

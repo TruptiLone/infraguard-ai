@@ -4,6 +4,7 @@ Every query is bounded: time ranges have a maximum width and results a maximum r
 so one careless request cannot scan the whole hypertable.
 """
 
+import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -11,13 +12,14 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from infraguard import __version__
+from infraguard.api.auth import KeyRing, requires
 from infraguard.api.models import (
     ConfigChange,
     Device,
@@ -37,8 +39,11 @@ from infraguard.api.models import (
     SecurityFinding,
     SecurityFindingList,
 )
+from infraguard.common.schema import current_revision, head_revision
 from infraguard.common.settings import Settings
 from infraguard.security.diff import diff
+
+log = logging.getLogger(__name__)
 
 STALE_AFTER = timedelta(seconds=60)
 
@@ -57,7 +62,10 @@ def create_app(
     pool_factory: Callable[[Settings], ConnectionPool],
     *,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    schema_head: str | None = None,
 ) -> FastAPI:
+    schema_head = schema_head or head_revision()
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.pool = pool_factory(settings)
@@ -67,6 +75,11 @@ def create_app(
             app.state.pool.close()
 
     app = FastAPI(title="InfraGuard AI", version=__version__, lifespan=lifespan)
+    ring = KeyRing(settings.api_keys)
+    if not ring:
+        log.warning("no API keys configured: every /api/v1 request will be refused")
+    # Every data route needs a key with the read scope; health and /metrics stay open.
+    api = APIRouter(prefix="/api/v1", dependencies=[Depends(requires(ring, "read"))])
 
     @app.middleware("http")
     async def prometheus_metrics(
@@ -84,8 +97,23 @@ def create_app(
             route = request.scope.get("route")
             template = getattr(route, "path", "unmatched")
             if template != "/metrics":
+                elapsed = time.perf_counter() - started
                 REQUESTS.labels(request.method, template, str(status)).inc()
-                LATENCY.labels(request.method, template).observe(time.perf_counter() - started)
+                LATENCY.labels(request.method, template).observe(elapsed)
+            if template.startswith("/api/"):
+                # Access log with the client's key name: who read what (never the key).
+                log.info(
+                    "request",
+                    extra={
+                        "fields": {
+                            "method": request.method,
+                            "route": template,
+                            "status": status,
+                            "client": getattr(request.state, "client", None),
+                            "ms": round((time.perf_counter() - started) * 1000, 1),
+                        }
+                    },
+                )
 
     @app.get("/metrics", include_in_schema=False)
     def metrics() -> Response:
@@ -103,16 +131,23 @@ def create_app(
 
     @app.get("/health/ready", response_model=None)
     def ready(p: PoolDep) -> dict[str, str] | JSONResponse:
+        # Ready = the database answers AND is migrated to this code's schema, so a new
+        # version never takes traffic before its migration job has run.
         try:
             with p.connection(timeout=2) as conn:
-                conn.execute("SELECT 1")
+                current = current_revision(conn)
         except Exception:
             return JSONResponse(
                 {"status": "unavailable", "dependency": "database"}, status_code=503
             )
+        if current != schema_head:
+            return JSONResponse(
+                {"status": "unavailable", "dependency": "schema", "at": str(current)},
+                status_code=503,
+            )
         return {"status": "ok"}
 
-    @app.get("/api/v1/devices")
+    @api.get("/devices")
     def list_devices(
         p: PoolDep,
         limit: Annotated[int, Query(ge=1, le=500)] = 100,
@@ -132,7 +167,7 @@ def create_app(
         next_cursor = items[-1].device_id if len(rows) > limit else None
         return DeviceList(items=items, next_cursor=next_cursor)
 
-    @app.get("/api/v1/devices/{device_id}/metrics")
+    @api.get("/devices/{device_id}/metrics")
     def device_metrics(
         device_id: str,
         p: PoolDep,
@@ -170,7 +205,7 @@ def create_app(
             truncated=len(rows) > cap,
         )
 
-    @app.get("/api/v1/devices/{device_id}/health")
+    @api.get("/devices/{device_id}/health")
     def device_health(
         device_id: str,
         p: PoolDep,
@@ -193,7 +228,7 @@ def create_app(
             history = [HealthTransition(**r) for r in cur.fetchall()]
         return DeviceHealth(**row, transitions=history)
 
-    @app.get("/api/v1/health")
+    @api.get("/health")
     def fleet_health(p: PoolDep) -> FleetHealth:
         with p.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
             cur.execute("SELECT device_id, state, since, reasons FROM device_health")
@@ -207,7 +242,7 @@ def create_app(
         )
         return FleetHealth(counts=counts, attention=[FleetHealthItem(**r) for r in attention])
 
-    @app.get("/api/v1/incidents")
+    @api.get("/incidents")
     def list_incidents(
         p: PoolDep,
         state: Annotated[str | None, Query(pattern="^(open|resolved|merged)$")] = None,
@@ -223,7 +258,7 @@ def create_app(
             )
             return IncidentList(items=[IncidentSummary(**r) for r in cur.fetchall()])
 
-    @app.get("/api/v1/incidents/{incident_id}")
+    @api.get("/incidents/{incident_id}")
     def incident(incident_id: str, p: PoolDep) -> IncidentDetail:
         with p.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
@@ -248,7 +283,7 @@ def create_app(
             actions = [IncidentAction(**r) for r in cur.fetchall()]
         return IncidentDetail(**row, alerts=alerts, actions=actions)
 
-    @app.get("/api/v1/security/findings")
+    @api.get("/security/findings")
     def security_findings(
         p: PoolDep,
         state: Annotated[str | None, Query(pattern="^(open|resolved)$")] = "open",
@@ -269,7 +304,7 @@ def create_app(
             )
             return SecurityFindingList(items=[SecurityFinding(**r) for r in cur.fetchall()])
 
-    @app.get("/api/v1/devices/{device_id}/config")
+    @api.get("/devices/{device_id}/config")
     def device_config(device_id: str, p: PoolDep) -> DeviceConfigStatus:
         with p.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
@@ -309,4 +344,5 @@ def create_app(
             changes=changes,
         )
 
+    app.include_router(api)
     return app

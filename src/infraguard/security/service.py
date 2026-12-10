@@ -25,6 +25,7 @@ from typing import Any
 import psycopg
 from prometheus_client import Gauge, Histogram
 
+from infraguard.common.heartbeat import beat
 from infraguard.gnmi.client import get_config
 from infraguard.gnmi.paths import Path
 from infraguard.gnmi.target import Target
@@ -235,4 +236,5 @@ class SecurityService:
                 )
             except psycopg.Error:
                 log.exception("security cycle failed; retrying next interval")
+            beat()
             time.sleep(interval_s)

@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format typecheck test test-unit test-integration check clean up down logs demo data eda replay-cisco up-streaming bench-spark dashboards check-monitoring train score data-optical optical bench-correlation up-workflows up-gnmi lab-gnmi
+.PHONY: help install lint format typecheck test test-unit test-integration check clean up down logs demo data eda replay-cisco up-streaming bench-spark dashboards check-monitoring train score data-optical optical bench-correlation up-workflows up-gnmi lab-gnmi certs
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -32,10 +32,15 @@ check: lint typecheck test-unit ## Everything CI runs on each push
 clean: ## Remove caches
 	rm -rf .pytest_cache .mypy_cache .ruff_cache .coverage htmlcov dist
 
-up: ## Build and start the local stack (Kafka, TimescaleDB, ingest, health, API, simulator, Prometheus, Grafana)
+certs: deploy/certs/ca.pem ## Create the local dev CA and Kafka broker certificate (git-ignored)
+
+deploy/certs/ca.pem:
+	uv run python -m infraguard.common.devcerts --out deploy/certs kafka localhost
+
+up: certs ## Build and start the local stack (Kafka, TimescaleDB, ingest, health, API, simulator, Prometheus, Grafana)
 	docker compose up -d --build
 
-up-streaming: ## Start the stack plus the Spark feature job (needs ~2 GB more RAM)
+up-streaming: certs ## Start the stack plus the Spark feature job (needs ~2 GB more RAM)
 	docker compose --profile streaming up -d --build
 
 down: ## Stop the stack and delete its volumes
@@ -44,11 +49,14 @@ down: ## Stop the stack and delete its volumes
 logs: ## Follow service logs
 	docker compose logs -f ingest health api simulator
 
+API_KEY ?= ig_local_dev-only-key
 demo: ## Show live data through the API (Grafana: http://localhost:3000)
-	curl -s localhost:8000/api/v1/health | python3 -m json.tool
 	curl -s localhost:8000/health/ready && echo
-	curl -s 'localhost:8000/api/v1/devices?limit=20' | python3 -m json.tool
-	curl -s 'localhost:8000/api/v1/devices/leaf-02/metrics?metric=interface_crc_errors&limit=8' | python3 -m json.tool
+	curl -s -H 'X-API-Key: $(API_KEY)' localhost:8000/api/v1/health | python3 -m json.tool
+	curl -s -H 'X-API-Key: $(API_KEY)' 'localhost:8000/api/v1/devices?limit=20' | python3 -m json.tool
+	curl -s -H 'X-API-Key: $(API_KEY)' \
+		'localhost:8000/api/v1/devices/leaf-02/metrics?metric=interface_crc_errors&limit=8' \
+		| python3 -m json.tool
 
 data: ## Download and checksum-verify external datasets (into data/raw, never committed)
 	uv run python -m infraguard.datasets.manifest data/manifests/cisco-ie-portflap.json
@@ -56,8 +64,8 @@ data: ## Download and checksum-verify external datasets (into data/raw, never co
 eda: data ## Regenerate the M2 dataset analysis report
 	uv run python analysis/eda_cisco_portflap.py > docs/results/m2-cisco-portflap-eda.md
 
-replay-cisco: data ## Replay the Cisco port-flap dataset into the running stack's Kafka
-	INFRAGUARD_KAFKA_BOOTSTRAP_SERVERS=localhost:29092 uv run python -m infraguard.collectors \
+replay-cisco: data ## Replay the Cisco port-flap dataset into the running stack's Kafka (.env from .env.example)
+	uv run python -m infraguard.collectors \
 		cisco-ie data/raw/cisco-ie-portflap/portflaptypes.csv.gz --kafka
 
 bench-spark: data ## Run the Spark feature job on Cisco data (stack must be up) and write the M3 results
@@ -91,10 +99,10 @@ score: ## Score a raw-telemetry Parquet archive with the champion model (stack m
 bench-correlation: ## Measure incident correlation on scripted fault scenarios (M7)
 	uv run python benchmarks/correlation_scenarios.py > docs/results/m7-correlation.md
 
-up-workflows: ## Start the stack plus Temporal and the incident workflow worker (M7)
+up-workflows: certs ## Start the stack plus Temporal and the incident workflow worker (M7)
 	INFRAGUARD_TEMPORAL_ADDRESS=temporal:7233 docker compose --profile workflows up --build -d
 
-up-gnmi: ## Start the stack with gNMI lab devices, the collector and config security (M8)
+up-gnmi: certs ## Start the stack with gNMI lab devices, the collector and config security (M8)
 	docker compose --profile gnmi up --build -d --scale simulator=0
 
 lab-gnmi: ## Measure the collector against local lab devices -> docs/results/m8-gnmi-collector.md

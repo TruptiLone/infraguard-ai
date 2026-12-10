@@ -1,0 +1,135 @@
+# Periodic workers that read and write TimescaleDB only.
+---
+# Device health state machine (ADR-009).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: health
+  labels: { app.kubernetes.io/name: health }
+spec:
+  replicas: 1
+  # Singleton: two copies would both write state transitions. Recreate stops the old pod
+  # before the new one starts, so there is never more than one.
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: health }
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: health
+        infraguard.io/db-client: "true"
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9108"
+    spec:
+      serviceAccountName: infraguard
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: wait-for-schema
+          image: infraguard
+          command: ["python", "-m", "infraguard.common.schema", "wait", "--timeout", "600"]
+          envFrom: [{ configMapRef: { name: infraguard-config } }]
+          env:
+            - name: INFRAGUARD_DATABASE_PASSWORD
+              valueFrom: { secretKeyRef: { name: infraguard-db, key: password } }
+          resources:
+            requests: { cpu: 20m, memory: 96Mi }
+            limits: { memory: 192Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+      containers:
+        - name: health
+          image: infraguard
+          command: ["python", "-m", "infraguard.health"]
+          ports: [{ name: metrics, containerPort: 9108 }]
+          envFrom: [{ configMapRef: { name: infraguard-config } }]
+          env:
+            - name: INFRAGUARD_DATABASE_PASSWORD
+              valueFrom: { secretKeyRef: { name: infraguard-db, key: password } }
+          livenessProbe:  # each evaluation cycle (every 10 s) beats, even a failed one
+            exec: { command: ["python", "-m", "infraguard.common.heartbeat", "--max-age", "90"] }
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          resources:
+            requests: { cpu: 50m, memory: 160Mi }
+            limits: { memory: 384Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]
+---
+# Topology incident correlation (ADR-014). Temporal workflows are not part of the kind deployment.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: correlation
+  labels: { app.kubernetes.io/name: correlation }
+spec:
+  replicas: 1
+  # Singleton: two copies would both write state transitions. Recreate stops the old pod
+  # before the new one starts, so there is never more than one.
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: correlation }
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: correlation
+        infraguard.io/db-client: "true"
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9108"
+    spec:
+      serviceAccountName: infraguard
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: wait-for-schema
+          image: infraguard
+          command: ["python", "-m", "infraguard.common.schema", "wait", "--timeout", "600"]
+          envFrom: [{ configMapRef: { name: infraguard-config } }]
+          env:
+            - name: INFRAGUARD_DATABASE_PASSWORD
+              valueFrom: { secretKeyRef: { name: infraguard-db, key: password } }
+          resources:
+            requests: { cpu: 20m, memory: 96Mi }
+            limits: { memory: 192Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+      containers:
+        - name: correlation
+          image: infraguard
+          command: ["python", "-m", "infraguard.correlation"]
+          ports: [{ name: metrics, containerPort: 9108 }]
+          envFrom: [{ configMapRef: { name: infraguard-config } }]
+          env:
+            - name: INFRAGUARD_DATABASE_PASSWORD
+              valueFrom: { secretKeyRef: { name: infraguard-db, key: password } }
+          livenessProbe:  # each evaluation cycle (every 10 s) beats, even a failed one
+            exec: { command: ["python", "-m", "infraguard.common.heartbeat", "--max-age", "90"] }
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          resources:
+            requests: { cpu: 50m, memory: 160Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]

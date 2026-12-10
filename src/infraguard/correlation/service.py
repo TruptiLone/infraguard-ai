@@ -24,6 +24,7 @@ from typing import Any, Literal
 import psycopg
 from prometheus_client import Gauge, Histogram
 
+from infraguard.common.heartbeat import beat
 from infraguard.correlation import repository as repo
 from infraguard.correlation.correlator import CorrelationConfig, Correlator
 from infraguard.correlation.model import Incident, IncidentState
@@ -119,4 +120,5 @@ class CorrelationService:
                 self.run_once()
             except psycopg.Error:
                 log.exception("correlation cycle failed; retrying next interval")
+            beat()
             self._stop.wait(interval_s)

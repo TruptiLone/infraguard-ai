@@ -62,12 +62,65 @@ jobs:
     name: Build container image
     runs-on: ubuntu-latest
     needs: check
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      # Two images plus Trivy's Java database (about 1 GB) do not fit the runner's free disk.
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
       - name: Build service image
         run: docker build -f deploy/docker/Dockerfile -t infraguard:ci .
+      - name: Install the Trivy wrapper (official image, pinned)
+        run: |
+          mkdir -p "$HOME/.cache/trivy" && sudo tee /usr/local/bin/trivy >/dev/null <<'EOF2'
+          #!/bin/sh
+          exec docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$HOME/.cache/trivy:/root/.cache/trivy" -v "$PWD:/work" aquasec/trivy:0.60.0 "$@"
+          EOF2
+          sudo chmod +x /usr/local/bin/trivy
+      # Fail on HIGH or CRITICAL vulnerabilities that have a fixed version available: those
+      # we can act on now. The SBOM lists every package, fixed or not.
+      - name: Scan the service image for vulnerabilities (Trivy)
+        run: |
+          trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 infraguard:ci
+      - name: SBOM of the service image (CycloneDX)
+        run: trivy image --format cyclonedx --output /work/sbom-infraguard.cdx.json infraguard:ci
       - name: Validate Prometheus config and alert rules
         run: make check-monitoring
       - name: Build streaming image
         run: docker build -f deploy/docker/Dockerfile.streaming -t infraguard-streaming:ci .
+      # Report only: the Spark image carries the JVM ecosystem's dependency tree, and its
+      # findings are tracked rather than blocking every push (threat model).
+      - name: Scan the streaming image (report only)
+        continue-on-error: true
+        run: trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 0 infraguard-streaming:ci
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom-infraguard.cdx.json
+
+  manifests:
+    name: Kubernetes manifests (schema and misconfiguration checks)
+    runs-on: ubuntu-latest
+    needs: check
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render with Kustomize and validate against the Kubernetes 1.32 schema
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+            | tar xz kubeconform
+          kubectl kustomize deploy/k8s/base > rendered.yaml
+          ./kubeconform -strict -summary -kubernetes-version 1.32.2 rendered.yaml
+      - name: Install the Trivy wrapper (official image, pinned)
+        run: |
+          mkdir -p "$HOME/.cache/trivy" && sudo tee /usr/local/bin/trivy >/dev/null <<'EOF2'
+          #!/bin/sh
+          exec docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$HOME/.cache/trivy:/root/.cache/trivy" -v "$PWD:/work" aquasec/trivy:0.60.0 "$@"
+          EOF2
+          sudo chmod +x /usr/local/bin/trivy
+      - name: Misconfiguration scan (Trivy)
+        run: |
+          mkdir -p manifests && mv rendered.yaml manifests/
+          trivy config --severity HIGH,CRITICAL --exit-code 1 --ignorefile /work/.trivyignore.yaml /work/manifests

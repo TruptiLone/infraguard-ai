@@ -16,11 +16,12 @@ import itertools
 import json
 import sys
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from infraguard.common.kafka import client_config
 from infraguard.schemas import TelemetryEvent
 from infraguard.simulator import FaultKind, Scenario, Simulator, build_leaf_spine
 
@@ -35,13 +36,18 @@ def demo_scenarios() -> list[Scenario]:
     ]
 
 
-def publish_to_kafka(events: Iterable[TelemetryEvent], bootstrap: str, topic: str) -> int:
-    """Produce events keyed by device_id with an idempotent, acks=all producer."""
+def publish_to_kafka(
+    events: Iterable[TelemetryEvent], kafka: str | Mapping[str, str], topic: str
+) -> int:
+    """Produce events keyed by device_id with an idempotent, acks=all producer.
+
+    ``kafka`` is a bootstrap address (plaintext, tests) or the client options from
+    ``infraguard.common.kafka.client_config``.
+    """
     from confluent_kafka import Producer
 
-    producer = Producer(
-        {"bootstrap.servers": bootstrap, "enable.idempotence": True, "acks": "all", "linger.ms": 20}
-    )
+    base = {"bootstrap.servers": kafka} if isinstance(kafka, str) else dict(kafka)
+    producer = Producer({**base, "enable.idempotence": True, "acks": "all", "linger.ms": 20})
     sent = 0
     for event in events:
         while True:
@@ -111,13 +117,11 @@ def main(argv: list[str] | None = None) -> int:
         settings = get_settings()
         if args.realtime:  # publish each step as soon as it is due
             for batch in batches():
-                publish_to_kafka(
-                    batch, settings.kafka_bootstrap_servers, settings.topic_telemetry_raw
-                )
+                publish_to_kafka(batch, client_config(settings), settings.topic_telemetry_raw)
         else:
             publish_to_kafka(
                 itertools.chain.from_iterable(batches()),
-                settings.kafka_bootstrap_servers,
+                client_config(settings),
                 settings.topic_telemetry_raw,
             )
     else:

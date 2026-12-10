@@ -1,0 +1,9 @@
+# Pod Security Admission "restricted": the API server itself rejects any pod that runs as
+# root, keeps capabilities or allows privilege escalation.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: infraguard
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

@@ -9,6 +9,7 @@ from confluent_kafka import Consumer, Producer
 from prometheus_client import start_http_server
 
 from infraguard.common.db import connect
+from infraguard.common.kafka import client_config
 from infraguard.common.logging import configure_logging
 from infraguard.common.settings import get_settings
 from infraguard.ingest.service import IngestService
@@ -20,7 +21,7 @@ def main() -> int:
     start_http_server(settings.metrics_port)
     consumer = Consumer(
         {
-            "bootstrap.servers": settings.kafka_bootstrap_servers,
+            **client_config(settings),
             "group.id": settings.ingest_group_id,
             "enable.auto.commit": False,
             "auto.offset.reset": "earliest",
@@ -29,7 +30,7 @@ def main() -> int:
     consumer.subscribe([settings.topic_telemetry_raw])
     producer = Producer(
         {
-            "bootstrap.servers": settings.kafka_bootstrap_servers,
+            **client_config(settings),
             "enable.idempotence": True,
             "acks": "all",
         }

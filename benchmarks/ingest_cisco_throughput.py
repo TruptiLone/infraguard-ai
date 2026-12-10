@@ -27,6 +27,7 @@ from pathlib import Path
 import psycopg
 
 from infraguard.collectors.cisco_ie import CiscoTelemetryReplay
+from infraguard.common.kafka import client_config
 from infraguard.common.settings import Settings
 from infraguard.simulator.__main__ import publish_to_kafka
 
@@ -43,13 +44,13 @@ def prom(expr: str) -> float | None:
 
 
 def main() -> None:
-    settings = Settings(_env_file=None, kafka_bootstrap_servers="localhost:29092")
+    settings = Settings(kafka_bootstrap_servers="localhost:29092")  # TLS + SCRAM from .env
     password = os.environ.get("INFRAGUARD_DATABASE_PASSWORD", "local-dev-only")
     replay = CiscoTelemetryReplay(DATA)
 
     t0 = time.perf_counter()
     sent = publish_to_kafka(
-        replay.time_ordered_events(), settings.kafka_bootstrap_servers, settings.topic_telemetry_raw
+        replay.time_ordered_events(), client_config(settings), settings.topic_telemetry_raw
     )
     t_publish = time.perf_counter() - t0
 

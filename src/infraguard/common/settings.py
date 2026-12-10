@@ -7,8 +7,16 @@ Defaults are safe for local Docker Compose development only; no secret has a rea
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class ApiKeyConfig(BaseModel):
+    """One API client. Only the SHA-256 of the key is configured, never the key itself."""
+
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+    hash: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    scopes: frozenset[str] = frozenset({"read"})
 
 
 class Settings(BaseSettings):
@@ -20,6 +28,16 @@ class Settings(BaseSettings):
     log_level: str = Field(default="INFO")
 
     kafka_bootstrap_servers: str = Field(default="localhost:9092")
+    kafka_security_protocol: Literal["PLAINTEXT", "SSL", "SASL_SSL"] = Field(
+        default="PLAINTEXT",
+        description="PLAINTEXT for tests only; deployments use SASL_SSL (ADR-019)",
+    )
+    kafka_sasl_mechanism: Literal["SCRAM-SHA-512", "SCRAM-SHA-256", "PLAIN"] = "SCRAM-SHA-512"
+    kafka_username: str | None = None
+    kafka_password: SecretStr = Field(default=SecretStr(""))
+    kafka_ca_file: str | None = Field(
+        default=None, description="PEM CA bundle that signed the broker certificate"
+    )
     topic_telemetry_raw: str = Field(default="fleet.telemetry.raw")
     topic_invalid: str = Field(default="fleet.events.invalid")
     ingest_group_id: str = Field(default="infraguard-ingest")
@@ -68,8 +86,23 @@ class Settings(BaseSettings):
     security_interval_s: float = Field(default=300.0, gt=0)
     security_stale_after_s: float = Field(default=90.0, gt=0)
 
+    api_keys: list[ApiKeyConfig] = Field(
+        default_factory=list,
+        description="JSON list of {name, hash, scopes}; empty = every /api/v1 request is refused",
+    )
     api_max_range_hours: int = Field(default=24, ge=1)
     api_max_limit: int = Field(default=5_000, ge=1)
+
+    @model_validator(mode="after")
+    def _check_kafka_security(self) -> "Settings":
+        if self.kafka_security_protocol == "SASL_SSL" and not (
+            self.kafka_username and self.kafka_password.get_secret_value()
+        ):
+            raise ValueError("SASL_SSL needs INFRAGUARD_KAFKA_USERNAME and _PASSWORD")
+        names = [k.name for k in self.api_keys]
+        if len(names) != len(set(names)):
+            raise ValueError("duplicate API key name")
+        return self
 
     def sqlalchemy_url(self) -> str:
         """URL for Alembic (SQLAlchemy + psycopg 3 driver)."""
