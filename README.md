@@ -1,117 +1,267 @@
 # InfraGuard AI
 
-Network hardware fleet telemetry, anomaly detection and configuration security platform.
+**Telemetry, anomaly detection and configuration security for network hardware fleets.**
 
-InfraGuard ingests switch, router and optical telemetry, detects degradation and unexpected
-configuration changes, correlates faults over the network topology, and serves device health
-through an API and Grafana dashboards. It is a portfolio project built to production
-engineering standards: versioned schemas, idempotent processing, tested failure handling,
-CI on every push, and benchmarks that report only measured numbers.
+[![CI](https://github.com/TruptiLone/infraguard-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/TruptiLone/infraguard-ai/actions/workflows/ci.yml)
+[![Kubernetes (kind)](https://github.com/TruptiLone/infraguard-ai/actions/workflows/k8s.yml/badge.svg)](https://github.com/TruptiLone/infraguard-ai/actions/workflows/k8s.yml)
+[![Reliability](https://github.com/TruptiLone/infraguard-ai/actions/workflows/reliability.yml/badge.svg)](https://github.com/TruptiLone/infraguard-ai/actions/workflows/reliability.yml)
+[![gNMI lab](https://github.com/TruptiLone/infraguard-ai/actions/workflows/lab.yml/badge.svg)](https://github.com/TruptiLone/infraguard-ai/actions/workflows/lab.yml)
 
-> Status: **M9, Kubernetes, security hardening and CI/CD.** The local stack ingests the seeded simulator and a
-> public Cisco IOS-XR telemetry dataset (8.0 million events, 15 devices), computes per-series
-> features with Spark Structured Streaming, judges every device's health every 10 s, and shows
-> fleet and pipeline health in Grafana. M5 compares rule, statistical and Isolation Forest
-> detectors under one leakage-free protocol, tracks them in MLflow, and batch-scores interfaces
-> in Spark with a rule fallback. M6 measures detection delay and lead time on a public optical
-> testbed dataset. M7 groups alerts into incidents over the network topology and runs each
-> incident's response (evidence, proposal, human approval, dry-run fix, verification) as a
-> Temporal workflow. M8 streams telemetry from devices over gNMI (lab devices locally, Nokia
-> SR Linux in a Containerlab job in CI) and checks every device's configuration against an
-> approved baseline and security policy. M9 adds API keys, Kafka with TLS, a user per service
-> and least-privilege ACLs, Kubernetes manifests checked on a kind cluster in CI, image
-> vulnerability scans with an SBOM, and a threat model. Later milestones are planned, not built.
+InfraGuard collects streaming telemetry from switches, routers and optical transponders,
+stores it as time series, judges every device's health in near real time, detects
+degradation, groups related alerts into incidents using the network topology, and checks
+every device's running configuration against an approved baseline and a security policy.
+Operators use it through a REST API and Grafana dashboards; incident response runs as
+durable, human-approved workflows.
 
-## Key findings
+It is built to production engineering standards: versioned event schemas, idempotent
+at-least-once processing, authenticated and least-privilege messaging, Kubernetes manifests
+tested on a real cluster in CI, scripted failure experiments, runbooks, and benchmarks that
+report only measured numbers.
 
-Measured while building, with evidence and decisions in [docs/OBSERVATIONS.md](docs/OBSERVATIONS.md):
+---
 
-- The router's own traffic-rate field took **71 s** to show a port outage; a rate computed from
-  byte counters showed it in **10 s**, so detection uses counter-derived rates.
-- The `carrier-transitions` (link flap) counter never changed on any of **638** interfaces, so
-  flaps are detected from interface state and BGP session counts instead.
-- Replaying the dataset in file order made the stream job drop **55%** of rows as late, because
-  the file is grouped by sensor path; replaying in event-time order dropped **0**.
-- Under one fixed protocol (time split, event-level matching), the up-to-down state rule caught
-  **6 of 6** labelled link events with **0** false alarms; a z-score caught 1, a level rule 6
-  with 1,425 false episodes, and an Isolation Forest 2, with **93 of its 95** alarms on
-  management ports. The model is registered and scored, but the rule stays the alert.
-- On an optical testbed, receiver alarms caught injected failures **3-6 s** after they began
-  with no false alarms, but gave **no** warning beforehand; during loss of signal the
-  transponder reports BER = **0**, so a BER-high alarm missed all 131 hard failures.
-- Grouping alerts by a 1-hop radius in a leaf-spine fabric hid **36.8%** of real faults inside
-  other faults' incidents (10 faults/h, scripted); grouping alerts that touch the same
-  inventory link hid **3.9%** and named the right root device in **1,153 of 1,153** cases.
-- Against real Nokia SR Linux devices (Containerlab in CI), the gNMI collector streamed from
-  **3 of 3** nodes, came back **6.0 s** after a gNMI server restart, and an out-of-band change
-  produced exactly **1** config diff entry. The real devices also exposed two bugs our own lab
-  device could not: root-path Get answers that overwrote each other, and a policy verdict from
-  reading a vendor model as OpenConfig.
-- On a kind cluster in CI, replacing both API pods under steady load answered **1,641 of 1,641**
-  requests; NetworkPolicies stopped unlabelled pods from even connecting to TimescaleDB and
-  Kafka, and Kafka refused each service everything outside its role (tested).
-- A crash between the database write and the Kafka offset commit produced **0** duplicate rows
-  (tested), thanks to deterministic event IDs.
-- One ingest worker stored the 8.0 M-event dataset at **3,282 events/s** with one INSERT per
-  row; bulk-loading each batch with `COPY` raised that to **16,405 events/s** (5.0x).
+## Contents
 
-## Architecture (local MVP)
+- [Why this exists](#why-this-exists)
+- [What it does](#what-it-does)
+- [Results at a glance](#results-at-a-glance)
+- [Architecture](#architecture)
+- [Technical components](#technical-components)
+- [Benchmarks](#benchmarks)
+- [Reliability](#reliability)
+- [Testing and CI](#testing-and-ci)
+- [Kubernetes](#kubernetes)
+- [Security](#security)
+- [Getting started](#getting-started)
+- [Milestones](#milestones)
+- [Repository layout](#repository-layout)
+- [Honesty policy](#honesty-policy)
+
+## Why this exists
+
+A data-centre or service-provider network is thousands of devices, each exposing hundreds of
+counters and state fields (interface errors, optical power, CPU, BGP sessions). Three problems
+keep recurring for the teams that run that hardware:
+
+1. **Faults are found late.** Polling every few minutes, and relying on the device's own
+   smoothed rate fields, means an outage or a degrading optic is seen long after it starts.
+2. **One fault becomes a hundred alerts.** A failed spine link raises alarms on every device
+   it touches; operators spend the first minutes of an incident working out which alarms
+   belong together and which device is the cause.
+3. **Configuration drifts.** Out-of-band changes and weak settings (plaintext management,
+   default credentials) go unnoticed until they cause an outage or an audit finding.
+
+InfraGuard addresses each with streaming telemetry (gNMI), detection evaluated against
+labelled public data, topology-aware correlation, and continuous configuration checks, on a
+platform that keeps working when its own parts fail.
+
+## What it does
+
+| Capability | How |
+|---|---|
+| **Collect** | gNMI Subscribe from devices (tested against Nokia SR Linux in Containerlab), a fleet simulator, and replay of a public Cisco IOS-XR dataset, all into Kafka with a versioned JSON schema |
+| **Store** | Idempotent ingest into TimescaleDB hypertables; invalid events go to a dead-letter topic with a reason |
+| **Compute features** | Spark Structured Streaming with event-time watermarks: counter-derived rates, EWMA, z-scores, one-minute rollups, Parquet archive |
+| **Judge health** | A per-device state machine (healthy, degraded, fault detected, unknown) evaluated every 10 s, with hysteresis so a flapping signal does not flap the state |
+| **Detect** | Rule, statistical and Isolation Forest detectors compared under one leakage-free protocol, tracked in MLflow, batch-scored in Spark with a rule fallback |
+| **Correlate** | Alerts grouped into incidents by shared inventory links in a leaf-spine topology, with a ranked root-cause device |
+| **Respond** | One Temporal workflow per incident: gather evidence, propose a fix, wait for human approval, apply (dry run), verify, escalate after 4 h |
+| **Secure config** | Periodic config snapshots over gNMI Get, diffs against an approved baseline, and policy findings by severity |
+| **Serve** | Authenticated REST API (FastAPI), Grafana NOC and platform dashboards, Prometheus metrics and alert rules |
+
+## Results at a glance
+
+Every number below was measured in this repository; each links to the run or document that
+produced it, with machine, workload and date. The full log of findings and the decisions they
+led to is in [docs/OBSERVATIONS.md](docs/OBSERVATIONS.md).
+
+| Area | Result | Evidence |
+|---|---|---|
+| Detection speed | A port outage showed in **10 s** using rates computed from byte counters, versus **71 s** using the router's own rate field | [M2 EDA](docs/results/m2-cisco-portflap-eda.md) |
+| Detection quality | The interface state rule caught **6 of 6** labelled link events with **0** false alarms; an Isolation Forest caught 2, with 93 of its 95 alarms on management ports, so the rule stays the alert | [M5 detection](docs/results/m5-detection-cisco.md) |
+| Alert noise | Grouping by shared inventory link hid **3.9%** of real faults inside other incidents, versus **36.8%** for a 1-hop radius, and named the right root device in **1,153 of 1,153** cases | [M7 correlation](docs/results/m7-correlation.md) |
+| Real devices | gNMI streamed from **3 of 3** SR Linux nodes, recovered **6.0 s** after a gNMI server restart, and an out-of-band change produced exactly **1** config diff | [M8 gNMI](docs/results/m8-gnmi-collector.md) |
+| Ingest throughput | Bulk `COPY` per batch stored **16,405 events/s** on one worker, **5.0x** the per-row INSERT path | [ingest throughput](docs/results/ingest-cisco-copy.md) |
+| Data safety under failure | Broker kill, database outage, 10 random consumer kills and a Spark kill: **every acknowledged event stored exactly once**, Spark output identical to an uninterrupted run | [M10 failure experiments](docs/results/m10-chaos.md) |
+| Sustained load | **3,600,000 of 3,600,000** events stored at 2,000 events/s for 30 minutes on a 2-vCPU runner; backlog p99 **0.51 s**; API p99 **6.8 ms** over 8,864 requests, 0 errors | [M10 load test](docs/results/m10-load-test.md) |
+| Zero-downtime rollout | Replacing both API pods on Kubernetes under steady load answered **1,641 of 1,641** requests | [M9 Kubernetes](docs/results/m9-kubernetes.md) |
+
+Two findings changed the design rather than confirming it: replaying the dataset in file order
+made the stream job drop **55%** of rows as late (the file is grouped by sensor path, not
+time), and the optical transponder reports a bit-error rate of **0** during loss of signal, so
+a "BER too high" alarm missed all 131 hard failures in the optical study.
+
+## Architecture
 
 ```mermaid
 flowchart LR
-  SIM[Simulator / dataset replay] --> K[Kafka KRaft]
-  DEV[Network devices / Containerlab SR Linux] -- gNMI Subscribe --> GNMI[gNMI collector - M8]
-  GNMI --> K
-  GNMI -- status --> DB
-  DEV -- gNMI Get --> SEC[Config security - M8]
-  SEC --> DB
-  K --> ING[Ingest consumer - M1]
-  K --> SP[Spark Structured Streaming - M3]
+  subgraph Sources
+    DEV[Network devices<br/>SR Linux / lab]
+    SIM[Simulator /<br/>dataset replay]
+  end
+  DEV -- gNMI Subscribe --> GNMI[gNMI collector]
+  DEV -- gNMI Get --> SEC[Config security]
+  GNMI --> K[(Kafka<br/>TLS + SCRAM)]
+  SIM --> K
+  K --> ING[Ingest]
+  K --> SP[Spark Structured<br/>Streaming]
   ING --> DB[(TimescaleDB)]
   SP --> DB
   SP --> PQ[(Parquet archive)]
-  PQ --> SC[Spark batch scoring - M5]
-  MLF[(MLflow registry - M5)] --> SC
+  PQ --> SC[Spark batch scoring]
+  MLF[(MLflow registry)] --> SC
   SC --> DB
-  DB --> COR[Topology correlation - M7]
-  COR --> DB
-  COR -- new incident --> TMP[Temporal incident workflows - M7]
-  TMP -- evidence, audit log --> DB
-  DB --> HL[Health service - M4]
+  SEC --> DB
+  DB --> HL[Health state machine]
   HL --> DB
-  DB --> API[FastAPI]
-  DB --> G[Grafana - M4]
-  ING -. metrics .-> P[Prometheus - M4]
-  HL -. metrics .-> P
-  COR -. metrics .-> P
-  GNMI -. metrics .-> P
-  SEC -. metrics .-> P
-  API -. metrics .-> P
-  P --> G
+  DB --> COR[Topology correlation]
+  COR --> DB
+  COR -- new incident --> TMP[Temporal incident<br/>workflows]
+  TMP --> DB
+  DB --> API[REST API<br/>FastAPI]
+  DB --> G[Grafana]
+  P[Prometheus] --> G
 ```
 
-Solid lines are built (M1-M9); dotted arrows into later-milestone boxes are planned. The
-`metrics` arrows are Prometheus scrapes.
+Every service exposes Prometheus metrics (not drawn). Data flows one way through Kafka, so a
+slow or failed consumer never blocks producers, and every stage after Kafka can be restarted
+and replayed without duplicating data (deterministic event IDs and idempotent writes,
+[ADR-003](docs/adr/003-idempotency-not-exactly-once.md)).
 
-## Quick start
+## Technical components
+
+| Layer | Technology | Role | Decision |
+|---|---|---|---|
+| Language and tooling | Python 3.12, uv, ruff, mypy (strict), pytest | One package with a subpackage per service; locked dependencies | [ADR-005](docs/adr/005-python-monorepo.md) |
+| Messaging | Apache Kafka 3.9 (KRaft) | Durable buffer between producers and consumers; replay | [ADR-001](docs/adr/001-kafka-between-services.md) |
+| Schema | Versioned JSON Schema | Validates every event; invalid ones to a dead-letter topic | [ADR-004](docs/adr/004-json-schema-versioning.md) |
+| Storage | TimescaleDB 2.17 (PostgreSQL) | Time-series hypertables, rollups, incidents, config snapshots | [ADR-002](docs/adr/002-timescaledb.md) |
+| Stream processing | Apache Spark Structured Streaming | Stateful per-series features with watermarks; Parquet archive | [ADR-006](docs/adr/006-spark-for-stateful-features.md), [ADR-007](docs/adr/007-event-time-watermarks-and-counters.md), [ADR-008](docs/adr/008-parquet-raw-archive.md) |
+| Health | Python service, state machine | Device health every 10 s with hysteresis | [ADR-009](docs/adr/009-device-health-state-machine.md) |
+| Detection and ML | scikit-learn, MLflow, Spark batch scoring | Detector comparison, model registry, rule fallback | [ADR-011](docs/adr/011-detection-baseline-and-evaluation.md), [ADR-012](docs/adr/012-batch-scoring-in-spark-with-rule-fallback.md) |
+| Correlation | NetworkX over the inventory topology | Alerts into incidents, root-cause ranking | [ADR-014](docs/adr/014-topology-incident-correlation.md) |
+| Workflows | Temporal | Durable, human-approved incident response | [ADR-015](docs/adr/015-temporal-incident-workflows.md) |
+| Device telemetry | gNMI (gRPC), Containerlab, Nokia SR Linux | Streaming collection and config snapshots | [ADR-016](docs/adr/016-gnmi-collector.md), [ADR-017](docs/adr/017-config-snapshots-and-findings.md) |
+| API | FastAPI, psycopg 3 pool | Authenticated read API with OpenAPI docs | [ADR-019](docs/adr/019-api-keys-and-kafka-auth.md) |
+| Observability | Prometheus, Grafana (dashboards as code) | Pipeline and fleet metrics, 6 alert rules | [ADR-010](docs/adr/010-prometheus-grafana-observability.md) |
+| Deployment | Docker, Kustomize, kind, GHCR | Same manifests locally and in CI; images published with SBOM and provenance | [ADR-018](docs/adr/018-kubernetes-kustomize-kind.md) |
+| Cloud (validated only) | Terraform: EKS, MSK, KMS, Budgets | AWS design checked in CI, never applied | [ADR-020](docs/adr/020-reliability-testing-and-no-cloud-apply.md) |
+
+## Benchmarks
+
+All numbers are measured; the linked document gives the machine, workload, date and the
+command that reproduces it.
+
+| Benchmark | Workload | Result | Source |
+|---|---|---|---|
+| Ingest throughput, one worker | 8.0 M Cisco IOS-XR events, 4 vCPUs | 16,405 events/s (COPY); 3,282 events/s (per-row INSERT) | [ingest-cisco-copy](docs/results/ingest-cisco-copy.md) |
+| Sustained load, 2 ingest workers + API | 2,000 events/s for 30 min, 10 devices, API at 5 requests/s, 2 vCPUs | 3.6 M of 3.6 M stored, 0 duplicates; backlog p99 1,019 events (0.51 s); API p50 / p99 2.7 / 6.8 ms; 0 restarts | [m10-load-test](docs/results/m10-load-test.md) |
+| Spark feature job | Cisco dataset, event-time order | 0% of rows dropped as late (55% in file order) | [m3-spark-features-cisco](docs/results/m3-spark-features-cisco.md) |
+| Health evaluation | Cisco replay, 8.0 M rows, 15 devices | 329 ms median, 461 ms p99 per fleet evaluation; 5 of 6 labelled events detected | [m4-health-cisco](docs/results/m4-health-cisco.md) |
+| Detector comparison | Labelled link events, time split | state rule 6/6, 0 false alarms | [m5-detection-cisco](docs/results/m5-detection-cisco.md) |
+| Optical failure detection | Public optical testbed | receiver alarms 3-6 s after onset, no early warning | [m6-optical-failure](docs/results/m6-optical-failure.md) |
+| Incident correlation | Scripted faults, 10/h, leaf-spine | 3.9% hidden faults, 1,153/1,153 root devices | [m7-correlation](docs/results/m7-correlation.md) |
+| gNMI collector | 20 lab devices x 32 interfaces; 3 SR Linux nodes in CI | 3,226 events/s at 9% of one core; 6.0 s back after a server restart | [m8-gnmi-collector](docs/results/m8-gnmi-collector.md) |
+| Kubernetes deploy and rollout | kind, 2 vCPUs | 83 s to data through the API; 1,641/1,641 requests during API rollout, p99 21.1 ms | [m9-kubernetes](docs/results/m9-kubernetes.md) |
+
+## Reliability
+
+`benchmarks/chaos.py` starts the real broker, database and services and breaks them on
+purpose; it fails if any acknowledged event is lost or stored twice. It runs in the
+`Reliability` workflow on every change to the harness ([ADR-020](docs/adr/020-reliability-testing-and-no-cloud-apply.md)).
+
+| Experiment (GitHub runner, 2 vCPUs) | Fault | Events acknowledged / stored / duplicated | Recovery |
+|---|---|---|---|
+| Kafka broker killed | `docker kill`, restarted after 20 s | 10,560 / 10,560 / 0 | all events stored 1.6 s after the broker was back; ingest did not crash |
+| Database down | TimescaleDB stopped for 20 s | 10,560 / 10,560 / 0 | all events stored 0.5 s after the database was back |
+| Ingest consumers killed | `SIGKILL` 10 times at random moments | 10,560 / 10,560 / 0 | 10 kills, 10 automatic restarts |
+| Spark job killed | `SIGKILL` mid-stream, restart from checkpoint | 5,280 feature rows, identical to an undisturbed run | new features 29 s after the kill |
+
+Full results: [m10-chaos.md](docs/results/m10-chaos.md). The 30-minute load test is in
+[m10-load-test.md](docs/results/m10-load-test.md).
+
+Each failure mode has a runbook (how you notice, what recovers on its own, what to check, how
+to fix and confirm): [docs/runbooks](docs/runbooks/README.md).
+
+## Testing and CI
+
+**225 automated tests** (188 unit, 37 integration), plus lint
+(ruff), strict type checking (mypy) and pre-commit hooks.
+
+| Level | What it covers | Where |
+|---|---|---|
+| Unit | Schemas, validation, feature maths, health state machine, detectors, correlation, gNMI mapping, API auth, config policy, manifests, dashboards | `tests/unit` |
+| Integration | Real Kafka and TimescaleDB in containers (Testcontainers): end-to-end ingest, crash between write and commit, Kafka TLS + SCRAM + ACL refusals, Spark features and scoring, health, correlation, API, Temporal incident workflow (time-skipping test server) | `tests/integration` |
+| Real devices | gNMI collector and config security against 3 Nokia SR Linux nodes in Containerlab | `gNMI lab` workflow |
+| Cluster | Deploy to kind; NetworkPolicy, Pod Security, PDB and zero-downtime rollout checks from inside the cluster | `Kubernetes (kind)` workflow |
+| Failure and load | Broker, database, consumer and Spark failures; 30-minute sustained load | `Reliability` workflow |
+| Supply chain | Trivy scans of images and manifests (fail on fixable HIGH/CRITICAL), SBOM and provenance on release | `CI`, `Release images` |
+
+| Workflow | Trigger | Jobs |
+|---|---|---|
+| `CI` | every push | lint, type check, unit tests with coverage; integration tests; image build and Trivy scan; manifest validation; Terraform `fmt` + `validate` |
+| `Kubernetes (kind)` | changes to code or manifests | build images, deploy, run `benchmarks/k8s_checks.py` |
+| `gNMI lab` | changes to collector or lab | Containerlab with SR Linux, collector and security checks |
+| `Reliability` | changes to the harness, or manual | failure experiments, load test |
+| `Release images` | push to `main` | publish images to GHCR with SBOM and provenance |
+
+## Kubernetes
+
+Plain YAML in `deploy/k8s/base`, composed with Kustomize; the `kind` overlay adds the
+namespace, generated secrets and the simulator ([ADR-018](docs/adr/018-kubernetes-kustomize-kind.md)).
+
+| Component | Kind | Notes |
+|---|---|---|
+| TimescaleDB | StatefulSet + PVC + Service | the only workload with persistent data |
+| Kafka (KRaft, single node) | StatefulSet + PVC + Service | TLS + SCRAM listener for clients; plaintext only on loopback inside the pod |
+| `migrate` | Job | schema migrations (Alembic), idempotent |
+| `kafka-init` | Job | topics and per-service ACLs, idempotent |
+| API | Deployment (2 replicas) + Service + PodDisruptionBudget | spread across nodes; readiness checks the schema version |
+| Ingest | Deployment (2 replicas) + PodDisruptionBudget | one Kafka consumer group; liveness via a heartbeat file |
+| Health, correlation | Deployments | one replica each (a single writer per table) |
+| NetworkPolicies | 5 | default-deny ingress; only pods labelled as DB or Kafka clients reach TimescaleDB and Kafka; API and metrics ports opened explicitly |
+| ServiceAccount | 1 | no API token mounted |
+| Config | 2 ConfigMaps, Secrets generated per cluster | no secret in the repository |
+
+Every pod runs as non-root with a read-only root filesystem, all Linux capabilities dropped and
+the `RuntimeDefault` seccomp profile; the namespace enforces Pod Security `restricted`. The
+`Kubernetes (kind)` workflow deploys the overlay on every relevant change and checks each of
+these promises from inside the cluster ([results](docs/results/m9-kubernetes.md)). An AWS
+version of the platform (EKS, MSK with SCRAM, KMS, budget alerts) is written as Terraform in
+[deploy/terraform/aws](deploy/terraform/aws/README.md) and validated in CI, but not applied.
+
+## Security
+
+- **API:** every `/api/v1` request needs an API key with the right scope; keys are stored only
+  as SHA-256 hashes; refusals are counted by reason.
+- **Kafka:** TLS only, SCRAM-SHA-512, one user per service with least-privilege ACLs (the
+  ingest service cannot write the topic it reads). Tested refusals in
+  [M9 results](docs/results/m9-kubernetes.md#kafka-authentication-and-acls-integration-test-local-docker).
+- **Images:** minimal base, packages upgraded at build, Trivy-scanned, SBOM and provenance.
+- **Configuration security:** device configs checked against a baseline and policy.
+- Open risks and mitigations: [threat model](docs/threat-model.md).
+
+## Getting started
 
 Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), Docker.
 
 ```bash
-make install            # pinned deps + pre-commit hooks
+make install            # pinned dependencies + pre-commit hooks
 make check              # lint, type check, unit tests
 make test-integration   # real Kafka + TimescaleDB in containers
-make up && make demo    # dev certs, run the stack, query live telemetry with the local API key
+make up && make demo    # dev certificates, the stack, live telemetry through the API
 make down
 ```
 
 While the stack runs: API docs at http://localhost:8000/docs, Grafana at
 http://localhost:3000 (NOC and platform dashboards), Prometheus at http://localhost:9090.
+The local stack accepts the API key `ig_local_dev-only-key`; create your own with
+`uv run python -m infraguard.api new-key --name you` and add the printed entry to
+`INFRAGUARD_API_KEYS`.
 
-Every `/api/v1` request needs an API key (`X-API-Key`). The local stack trusts the key
-`ig_local_dev-only-key`; make your own with `uv run python -m infraguard.api new-key --name you`
-and put the printed entry in `INFRAGUARD_API_KEYS`. Kafka requires TLS and a password for
-every service; tools you run on your machine read theirs from `.env` (copy `.env.example`).
+<details>
+<summary><b>More: real data, gNMI, incidents, Kubernetes, reliability</b></summary>
 
 ### Real data
 
@@ -119,102 +269,95 @@ every service; tools you run on your machine read theirs from `.env` (copy `.env
 make data           # fetch + SHA-256 verify the Cisco port-flap dataset
 make replay-cisco   # stream it through Kafka into TimescaleDB
 make eda            # regenerate docs/results/m2-cisco-portflap-eda.md
-make bench-spark    # run the Spark feature job on it (stack up) -> docs/results/m3-*
+make bench-spark    # Spark feature job on it (stack up) -> docs/results/m3-*
 make train          # compare detectors, log to MLflow, register the model -> docs/results/m5-*
-make optical        # fetch the optical failure datasets and run the M6 study -> docs/results/m6-*
+make optical        # fetch the optical datasets and run the M6 study -> docs/results/m6-*
 ```
 
 ### gNMI and configuration security
 
 ```bash
-make up-gnmi            # the stack with gNMI lab devices instead of the simulator, plus
-                        # the collector and the config security service
+make up-gnmi            # lab gNMI devices instead of the simulator, plus collector and security
 docker compose --profile gnmi run --rm security python -m infraguard.security approve --all --by <name>
 curl -H 'X-API-Key: ig_local_dev-only-key' 'localhost:8000/api/v1/security/findings'
-curl -H 'X-API-Key: ig_local_dev-only-key' 'localhost:8000/api/v1/devices/leaf-01/config'
 make lab-gnmi           # measure the collector against 20 local lab devices
 ```
 
 With [Containerlab](https://containerlab.dev) installed, `lab/infraguard.clab.yml` runs three
-Nokia SR Linux nodes; the `gNMI lab` GitHub Actions workflow deploys it and runs the collector
-against them ([ADR-016](docs/adr/016-gnmi-collector.md),
-[ADR-017](docs/adr/017-config-snapshots-and-findings.md)).
-
-### Kubernetes
-
-```bash
-kind create cluster --name infraguard
-docker build -f deploy/docker/Dockerfile -t infraguard:ci . && kind load docker-image infraguard:ci --name infraguard
-deploy/k8s/overlays/kind/make-secrets.sh   # random passwords, an API key, a private CA
-uv run python benchmarks/k8s_checks.py     # apply the overlay and run the checks below
-```
-
-`deploy/k8s/base` holds every service as plain YAML (Kustomize); the `kind` overlay adds the
-namespace, generated secrets and the simulator. Every pod runs non-root with a read-only
-filesystem under Pod Security `restricted`; NetworkPolicies let only labelled clients reach
-TimescaleDB and Kafka; the API runs 2 replicas behind a disruption budget
-([ADR-018](docs/adr/018-kubernetes-kustomize-kind.md)). The `Kubernetes (kind)` workflow
-deploys it on every change and checks each of those promises from inside the cluster. Images
-are scanned with Trivy on every push and published to GitHub Container Registry with an
-SBOM and provenance from `main`. Authentication and its trade-offs:
-[ADR-019](docs/adr/019-api-keys-and-kafka-auth.md); risks still open:
-[threat model](docs/threat-model.md).
+Nokia SR Linux nodes.
 
 ### Incidents and workflows
 
 ```bash
 make bench-correlation   # scripted fault scenarios -> docs/results/m7-correlation.md
-make up-workflows        # the stack plus a Temporal dev server (UI: http://localhost:8233) and worker
+make up-workflows        # the stack plus Temporal (UI: http://localhost:8233) and a worker
 curl -H 'X-API-Key: ig_local_dev-only-key' 'localhost:8000/api/v1/incidents?state=open'
 docker compose run --rm worker python -m infraguard.workflows approve <incident_id> --by <name>
 ```
 
-Every open incident gets one response workflow. It waits for a person: no approval within
-4 hours means escalation, and the fix is a dry run until M8 adds config access
-([ADR-015](docs/adr/015-temporal-incident-workflows.md)).
+### Kubernetes (kind)
 
-Dataset: [cisco-ie/telemetry](https://github.com/cisco-ie/telemetry), scenario 4, used under
-CDLA-Permissive-1.0. Findings so far are in
-[docs/results/m2-cisco-portflap-eda.md](docs/results/m2-cisco-portflap-eda.md).
+```bash
+kind create cluster --name infraguard
+docker build -f deploy/docker/Dockerfile -t infraguard:ci . && kind load docker-image infraguard:ci --name infraguard
+deploy/k8s/overlays/kind/make-secrets.sh   # random passwords, an API key, a private CA
+uv run python benchmarks/k8s_checks.py     # apply the overlay and run the checks
+```
+
+### Reliability
+
+```bash
+make chaos                   # four failure experiments (~15 min)
+make load-test MINUTES=5     # sustained load (default 30 min at 2,000 events/s)
+```
+
+</details>
 
 ## Milestones
 
 | # | Milestone | Status |
 |---|---|---|
-| M0 | Repo foundation: tooling, CI, ADRs | done |
-| M1 | Vertical slice: simulator -> Kafka -> TimescaleDB -> API | done |
-| M2 | Cisco telemetry dataset ingestion and EDA | done |
+| M0 | Repository foundation: tooling, CI, ADRs | done |
+| M1 | Vertical slice: simulator, Kafka, TimescaleDB, API | done |
+| M2 | Public Cisco telemetry ingestion and analysis | done |
 | M3 | Spark Structured Streaming features | done |
 | M4 | Device health state machine and observability | done |
 | M5 | Detection baseline and ML with MLflow | done |
 | M6 | Optical degradation study | done |
-| M7 | Topology incident correlation, incident workflows on Temporal | done |
-| M8 | gNMI collection (Containerlab) and config security | in review |
-| M9 | Kubernetes, security hardening, CI/CD | in review |
-| M10 | Reliability experiments, load tests, AWS validation | planned |
+| M7 | Topology incident correlation, Temporal incident workflows | done |
+| M8 | gNMI collection (Containerlab) and configuration security | done |
+| M9 | Kubernetes, security hardening, CI/CD | done |
+| M10 | Failure experiments, load test, runbooks, AWS design (validated, not applied) | in review |
 | M11 | AgenticOps: specialist agents over the API, human-approved fixes | planned |
+
+Each milestone ends with tests, green CI, a results document and a learning note in
+[docs/learning](docs/learning).
 
 ## Repository layout
 
 ```text
-src/infraguard/   one package, a subpackage per service
-tests/            unit / integration / e2e / resilience
-docs/adr/         architecture decision records
-docs/learning/    concept notes written per milestone
-docs/results/     measured results, each with machine, workload and date
-monitoring/       Prometheus config and alert rules, Grafana dashboards as code
-deploy/           Dockerfiles, Kustomize manifests (k8s/), the Kafka broker scripts
-benchmarks/       scripts that produce docs/results
+src/infraguard/     one package, a subpackage per service
+tests/              unit and integration tests
+benchmarks/         scripts that produce docs/results (throughput, chaos, load, cluster checks)
+deploy/             Dockerfiles, Kustomize manifests (k8s/), Kafka broker scripts, Terraform
+monitoring/         Prometheus config and alert rules, Grafana dashboards as code
+lab/                Containerlab topology and gNMI targets
+docs/adr/           architecture decision records (ADR-001 to ADR-020)
+docs/results/       measured results, each with machine, workload and date
+docs/runbooks/      one page per failure mode
+docs/learning/      concept notes written per milestone
+docs/OBSERVATIONS.md  dated log of findings and the decisions they led to
 ```
 
 ## Honesty policy
 
-All numbers in this repository are either labelled **proposed target** or are measured results
-with the machine, workload and date next to them. Datasets are public and used under their
-licenses; use of the Cisco public telemetry dataset does not imply any affiliation with Cisco.
-The ARNO optical failure dataset has no license file upstream, so it is downloaded for local
-analysis only and never committed; only derived statistics are published, with attribution
-(ADR-013).
+Every number in this repository is a measured result with the machine, workload and date next
+to it, or is explicitly labelled as a target. Datasets are public and used under their
+licenses: the Cisco telemetry dataset ([cisco-ie/telemetry](https://github.com/cisco-ie/telemetry),
+CDLA-Permissive-1.0) is used without any implied affiliation with Cisco. The ARNO optical
+failure dataset has no upstream license file, so it is downloaded for local analysis only and
+never committed; only derived statistics are published, with attribution
+([ADR-013](docs/adr/013-optical-dataset-use-and-lead-time-protocol.md)).
 
 ## License
 
