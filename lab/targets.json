@@ -1,0 +1,14 @@
+{
+  "defaults": {
+    "username": "admin",
+    "password_env": "INFRAGUARD_GNMI_PASSWORD",
+    "profile": "srl-native",
+    "tls": "skip-verify",
+    "site_id": "clab"
+  },
+  "targets": [
+    {"device_id": "spine-01", "address": "clab-infraguard-spine-01:57400"},
+    {"device_id": "leaf-01", "address": "clab-infraguard-leaf-01:57400"},
+    {"device_id": "leaf-02", "address": "clab-infraguard-leaf-02:57400"}
+  ]
+}

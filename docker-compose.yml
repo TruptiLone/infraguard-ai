@@ -144,6 +144,47 @@ services:
         limits: { memory: 2g }
     restart: unless-stopped
 
+  # gNMI collection and config security (M8). Opt-in: `make up-gnmi` runs lab gNMI devices in
+  # place of the Kafka simulator, the collector, and the security service.
+  gnmi-lab:
+    <<: *app
+    profiles: ["gnmi"]
+    command: ["python", "-m", "infraguard.gnmi", "lab", "--out", "/tmp/targets.json"]
+    environment:
+      INFRAGUARD_LOG_LEVEL: INFO
+    restart: unless-stopped
+
+  gnmi-collector:
+    <<: *app
+    profiles: ["gnmi"]
+    command: ["python", "-m", "infraguard.gnmi", "collect"]
+    environment: &gnmi-env
+      INFRAGUARD_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      INFRAGUARD_DATABASE_URL: postgresql://infraguard@timescaledb:5432/infraguard
+      INFRAGUARD_DATABASE_PASSWORD: ${INFRAGUARD_DATABASE_PASSWORD:-local-dev-only}
+      INFRAGUARD_LOG_LEVEL: INFO
+      INFRAGUARD_GNMI_TARGETS_PATH: lab/targets.compose.json
+      INFRAGUARD_GNMI_PASSWORD: admin  # lab devices only
+    volumes: ["./lab:/app/lab:ro"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      kafka-init: { condition: service_completed_successfully }
+      gnmi-lab: { condition: service_started }
+    restart: unless-stopped
+
+  security:
+    <<: *app
+    profiles: ["gnmi"]
+    command: ["python", "-m", "infraguard.security", "run"]
+    environment:
+      <<: *gnmi-env
+      INFRAGUARD_SECURITY_INTERVAL_S: "60"
+    volumes: ["./lab:/app/lab:ro"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      gnmi-lab: { condition: service_started }
+    restart: unless-stopped
+
   # Incident workflows (ADR-015). Opt-in: `INFRAGUARD_TEMPORAL_ADDRESS=temporal:7233
   # docker compose --profile workflows up`. Dev server with in-memory state: local lab only.
   temporal:

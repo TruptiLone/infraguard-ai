@@ -103,3 +103,40 @@ class IncidentAction(BaseModel):
 class IncidentDetail(IncidentSummary):
     alerts: list[IncidentAlert]  # oldest first
     actions: list[IncidentAction]  # the audit log, oldest first
+
+
+class SecurityFinding(BaseModel):
+    finding_id: str
+    device_id: str
+    kind: str
+    rule: str
+    severity: str
+    state: str
+    first_seen: datetime
+    last_seen: datetime
+    resolved_at: datetime | None
+    occurrences: int
+    summary: str
+    detail: dict[str, Any]
+
+
+class SecurityFindingList(BaseModel):
+    items: list[SecurityFinding]  # most severe first, then most recent
+
+
+class ConfigChange(BaseModel):
+    path: str
+    kind: str
+    old: Any = None
+    new: Any = None
+
+
+class DeviceConfigStatus(BaseModel):
+    device_id: str
+    snapshot_hash: str | None
+    snapshot_at: datetime | None
+    baseline_hash: str | None
+    approved_by: str | None
+    approved_at: datetime | None
+    matches_baseline: bool | None  # None when there is no snapshot or no baseline yet
+    changes: list[ConfigChange]  # since the baseline; secret values redacted

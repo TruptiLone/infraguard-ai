@@ -1,0 +1,29 @@
+# Containerlab lab for M8: one spine and two leaves running Nokia SR Linux.
+#
+#   sudo containerlab deploy -t lab/infraguard.clab.yml
+#   INFRAGUARD_GNMI_TARGETS_PATH=lab/targets.json INFRAGUARD_GNMI_PASSWORD='NokiaSrl1!' \
+#     uv run python -m infraguard.gnmi collect --stdout
+#   sudo containerlab destroy -t lab/infraguard.clab.yml
+#
+# SR Linux images are free to pull from ghcr.io; each node needs about 1.5 GB of RAM. The
+# gNMI server listens on 57400 with a certificate Containerlab generates, and the default
+# login is admin / NokiaSrl1! (a public lab default, never a real credential).
+name: infraguard
+
+topology:
+  kinds:
+    nokia_srlinux:
+      image: ghcr.io/nokia/srlinux:24.10.1
+  nodes:
+    spine-01:
+      kind: nokia_srlinux
+      type: ixrd3l
+    leaf-01:
+      kind: nokia_srlinux
+      type: ixrd2l
+    leaf-02:
+      kind: nokia_srlinux
+      type: ixrd2l
+  links:
+    - endpoints: ["leaf-01:e1-49", "spine-01:e1-1"]
+    - endpoints: ["leaf-02:e1-49", "spine-01:e1-2"]

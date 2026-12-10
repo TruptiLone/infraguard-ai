@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format typecheck test test-unit test-integration check clean up down logs demo data eda replay-cisco up-streaming bench-spark dashboards check-monitoring train score data-optical optical bench-correlation up-workflows
+.PHONY: help install lint format typecheck test test-unit test-integration check clean up down logs demo data eda replay-cisco up-streaming bench-spark dashboards check-monitoring train score data-optical optical bench-correlation up-workflows up-gnmi lab-gnmi
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -93,3 +93,9 @@ bench-correlation: ## Measure incident correlation on scripted fault scenarios (
 
 up-workflows: ## Start the stack plus Temporal and the incident workflow worker (M7)
 	INFRAGUARD_TEMPORAL_ADDRESS=temporal:7233 docker compose --profile workflows up --build -d
+
+up-gnmi: ## Start the stack with gNMI lab devices, the collector and config security (M8)
+	docker compose --profile gnmi up --build -d --scale simulator=0
+
+lab-gnmi: ## Measure the collector against local lab devices -> docs/results/m8-gnmi-collector.md
+	uv run python benchmarks/gnmi_collector.py local --devices 20 --interfaces 32 --seconds 60

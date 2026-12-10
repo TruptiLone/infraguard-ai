@@ -8,7 +8,7 @@ through an API and Grafana dashboards. It is a portfolio project built to produc
 engineering standards: versioned schemas, idempotent processing, tested failure handling,
 CI on every push, and benchmarks that report only measured numbers.
 
-> Status: **M7, incident correlation and incident workflows.** The local stack ingests the seeded simulator and a
+> Status: **M8, gNMI collection and configuration security.** The local stack ingests the seeded simulator and a
 > public Cisco IOS-XR telemetry dataset (8.0 million events, 15 devices), computes per-series
 > features with Spark Structured Streaming, judges every device's health every 10 s, and shows
 > fleet and pipeline health in Grafana. M5 compares rule, statistical and Isolation Forest
@@ -16,7 +16,9 @@ CI on every push, and benchmarks that report only measured numbers.
 > in Spark with a rule fallback. M6 measures detection delay and lead time on a public optical
 > testbed dataset. M7 groups alerts into incidents over the network topology and runs each
 > incident's response (evidence, proposal, human approval, dry-run fix, verification) as a
-> Temporal workflow. Later milestones are planned, not built.
+> Temporal workflow. M8 streams telemetry from devices over gNMI (lab devices locally, Nokia
+> SR Linux in a Containerlab job in CI) and checks every device's configuration against an
+> approved baseline and security policy. Later milestones are planned, not built.
 
 ## Key findings
 
@@ -38,6 +40,11 @@ Measured while building, with evidence and decisions in [docs/OBSERVATIONS.md](d
 - Grouping alerts by a 1-hop radius in a leaf-spine fabric hid **36.8%** of real faults inside
   other faults' incidents (10 faults/h, scripted); grouping alerts that touch the same
   inventory link hid **3.9%** and named the right root device in **1,153 of 1,153** cases.
+- Against real Nokia SR Linux devices (Containerlab in CI), the gNMI collector streamed from
+  **3 of 3** nodes, came back **6.0 s** after a gNMI server restart, and an out-of-band change
+  produced exactly **1** config diff entry. The real devices also exposed two bugs our own lab
+  device could not: root-path Get answers that overwrote each other, and a policy verdict from
+  reading a vendor model as OpenConfig.
 - A crash between the database write and the Kafka offset commit produced **0** duplicate rows
   (tested), thanks to deterministic event IDs.
 - One ingest worker stored the 8.0 M-event dataset at **3,282 events/s** with one INSERT per
@@ -48,7 +55,11 @@ Measured while building, with evidence and decisions in [docs/OBSERVATIONS.md](d
 ```mermaid
 flowchart LR
   SIM[Simulator / dataset replay] --> K[Kafka KRaft]
-  GNMI[gNMI collector - M8] -.-> K
+  DEV[Network devices / Containerlab SR Linux] -- gNMI Subscribe --> GNMI[gNMI collector - M8]
+  GNMI --> K
+  GNMI -- status --> DB
+  DEV -- gNMI Get --> SEC[Config security - M8]
+  SEC --> DB
   K --> ING[Ingest consumer - M1]
   K --> SP[Spark Structured Streaming - M3]
   ING --> DB[(TimescaleDB)]
@@ -68,11 +79,13 @@ flowchart LR
   ING -. metrics .-> P[Prometheus - M4]
   HL -. metrics .-> P
   COR -. metrics .-> P
+  GNMI -. metrics .-> P
+  SEC -. metrics .-> P
   API -. metrics .-> P
   P --> G
 ```
 
-Solid lines are built (M1-M7); dotted arrows into later-milestone boxes are planned. The
+Solid lines are built (M1-M8); dotted arrows into later-milestone boxes are planned. The
 `metrics` arrows are Prometheus scrapes.
 
 ## Quick start
@@ -100,6 +113,22 @@ make bench-spark    # run the Spark feature job on it (stack up) -> docs/results
 make train          # compare detectors, log to MLflow, register the model -> docs/results/m5-*
 make optical        # fetch the optical failure datasets and run the M6 study -> docs/results/m6-*
 ```
+
+### gNMI and configuration security
+
+```bash
+make up-gnmi            # the stack with gNMI lab devices instead of the simulator, plus
+                        # the collector and the config security service
+docker compose --profile gnmi run --rm security python -m infraguard.security approve --all --by <name>
+curl 'localhost:8000/api/v1/security/findings'
+curl 'localhost:8000/api/v1/devices/leaf-01/config'
+make lab-gnmi           # measure the collector against 20 local lab devices
+```
+
+With [Containerlab](https://containerlab.dev) installed, `lab/infraguard.clab.yml` runs three
+Nokia SR Linux nodes; the `gNMI lab` GitHub Actions workflow deploys it and runs the collector
+against them ([ADR-016](docs/adr/016-gnmi-collector.md),
+[ADR-017](docs/adr/017-config-snapshots-and-findings.md)).
 
 ### Incidents and workflows
 
@@ -129,8 +158,8 @@ CDLA-Permissive-1.0. Findings so far are in
 | M4 | Device health state machine and observability | done |
 | M5 | Detection baseline and ML with MLflow | done |
 | M6 | Optical degradation study | done |
-| M7 | Topology incident correlation, incident workflows on Temporal | in review |
-| M8 | gNMI collection (Containerlab) and config security | planned |
+| M7 | Topology incident correlation, incident workflows on Temporal | done |
+| M8 | gNMI collection (Containerlab) and config security | in review |
 | M9 | Kubernetes, security hardening, CI/CD | planned |
 | M10 | Reliability experiments, load tests, AWS validation | planned |
 | M11 | AgenticOps: specialist agents over the API, human-approved fixes | planned |

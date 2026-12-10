@@ -1,0 +1,66 @@
+name: gNMI lab (Containerlab, SR Linux)
+
+# Runs the collector and config snapshots against real Nokia SR Linux nodes. It needs a few
+# GB of images and about 10 minutes, so it runs only when the gNMI or lab code changes, or by
+# hand. Results go to the job summary and an artifact.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "lab/**"
+      - "src/infraguard/gnmi/**"
+      - "src/infraguard/security/**"
+      - "benchmarks/gnmi_collector.py"
+      - ".github/workflows/lab.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  srlinux:
+    name: Collector against SR Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+      - name: Install Python and dependencies
+        run: |
+          uv python install 3.12
+          uv sync --frozen --extra gnmi
+      - name: Install Containerlab
+        run: bash -c "$(curl -sL https://get.containerlab.dev)" -- -v 0.62.2
+      - name: Deploy the lab
+        run: sudo containerlab deploy -t lab/infraguard.clab.yml
+      - name: Measure
+        env:
+          INFRAGUARD_GNMI_PASSWORD: "NokiaSrl1!"  # SR Linux's public lab default
+        run: |
+          set -o pipefail
+          uv run python benchmarks/gnmi_collector.py targets lab/targets.json \
+            --seconds 60 --sample 10 \
+            --oob-device leaf-01 \
+            --oob-cmd "sudo docker exec clab-infraguard-{device} sr_cli --candidate-mode --commit-at-end 'set / interface ethernet-1/49 description changed-out-of-band'" \
+            --restart-device leaf-02 \
+            --restart-cmd "sudo docker exec clab-infraguard-{device} sr_cli 'tools system app-management application mgmt_server restart'" \
+            | tee lab-results.md
+          cat lab-results.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Node resources
+        if: always()
+        run: |
+          nproc; free -m
+          sudo docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}' | tee -a lab-results.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lab-results
+          path: lab-results.md
+      - name: Destroy the lab
+        if: always()
+        run: sudo containerlab destroy -t lab/infraguard.clab.yml --cleanup || true
