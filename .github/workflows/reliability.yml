@@ -1,0 +1,80 @@
+name: Reliability
+
+# Failure experiments (broker kill, database outage, consumer kills, Spark kill) and a
+# 30-minute load test, on a fresh GitHub runner. Both print a Markdown report to the job
+# summary and fail the job if any invariant (no loss, no duplicates, API answers) breaks.
+on:
+  push:
+    paths:
+      - "benchmarks/chaos.py"
+      - "benchmarks/load_test.py"
+      - "benchmarks/loadtest_app.py"
+      - ".github/workflows/reliability.yml"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Load test length in minutes"
+        default: "30"
+      rate:
+        description: "Events per second"
+        default: "2000"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reliability-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  chaos:
+    name: Failure experiments
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+      - name: Install Python
+        run: uv python install 3.12
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install dependencies
+        run: uv sync --frozen --all-extras
+      - name: Runner
+        run: nproc && free -h
+      - name: Run experiments
+        run: |
+          set -o pipefail
+          uv run python benchmarks/chaos.py | tee chaos.md
+      - name: Job summary
+        if: always()
+        run: cat chaos.md >> "$GITHUB_STEP_SUMMARY" || true
+
+  load:
+    name: Load test
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+      - name: Install Python
+        run: uv python install 3.12
+      - name: Install dependencies
+        run: uv sync --frozen --all-extras
+      - name: Runner
+        run: nproc && free -h
+      - name: Run load test
+        run: |
+          set -o pipefail
+          uv run python benchmarks/load_test.py \
+            --rate "${{ inputs.rate || '2000' }}" --minutes "${{ inputs.minutes || '30' }}" \
+            | tee load.md
+      - name: Job summary
+        if: always()
+        run: cat load.md >> "$GITHUB_STEP_SUMMARY" || true
