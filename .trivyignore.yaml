@@ -5,3 +5,12 @@ misconfigurations:
     statement: >-
       The kafka-scripts ConfigMap holds the broker start and init scripts. They mention
       passwords only as variable names; the values come from the kafka-users Secret.
+secrets:
+  - id: gcp-service-account
+    paths:
+      - "app/.venv/lib/python3.12/site-packages/anthropic/**"
+    statement: >-
+      False positive in the Anthropic SDK (agents extra, M11): docstrings in its managed-agent
+      types contain the example JSON {"type": "service_account"}, which matches Trivy's GCP
+      service-account key pattern. No credential is present. The exception covers only the
+      SDK's own files; the rule stays active for every other path in the image.
