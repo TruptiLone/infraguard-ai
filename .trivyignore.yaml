@@ -9,6 +9,7 @@ secrets:
   - id: gcp-service-account
     paths:
       - "app/.venv/lib/python3.12/site-packages/anthropic/**"
+      - "/app/.venv/lib/python3.12/site-packages/anthropic/**"
     statement: >-
       False positive in the Anthropic SDK (agents extra, M11): docstrings in its managed-agent
       types contain the example JSON {"type": "service_account"}, which matches Trivy's GCP
