@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install lint format typecheck test test-unit test-integration check clean up down logs demo data eda replay-cisco up-streaming bench-spark dashboards check-monitoring train score data-optical optical bench-correlation up-workflows up-gnmi lab-gnmi certs chaos load-test
+.PHONY: help install lint format typecheck test test-unit test-integration check clean up down logs demo data eda replay-cisco up-streaming bench-spark dashboards check-monitoring train score data-optical optical bench-correlation up-workflows up-gnmi lab-gnmi certs chaos load-test test-agents
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -24,6 +24,9 @@ test-unit: ## Fast tests, no Docker
 
 test-integration: ## Tests that start Kafka/TimescaleDB containers
 	uv run pytest -m integration
+
+test-agents: ## M11 agent loop, guardrails and restore plans (scripted model, no API key)
+	uv run pytest tests/unit/test_agents.py tests/unit/test_defense.py -v
 
 test: test-unit ## Alias for unit tests
 

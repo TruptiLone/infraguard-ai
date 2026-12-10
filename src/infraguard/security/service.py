@@ -11,6 +11,8 @@ One cycle (every ``interval``, 5 minutes by default):
    and rejections on several devices within a few minutes become one fleet-level finding.
 5. Open what was found; resolve what was checked and is gone. A device whose configuration
    could not be read keeps its configuration findings and gets ``config_unreachable``.
+6. (M11) Hand each *newly opened* high-severity change, policy or credential finding to
+   ``on_new_finding``, which starts an agent investigation (self-defending config, ADR-023).
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -32,6 +34,7 @@ from infraguard.gnmi.target import Target
 from infraguard.security import findings as F  # noqa: N812
 from infraguard.security import repository as repo
 from infraguard.security.canonical import canonical, config_hash
+from infraguard.security.defense import triggers_defense
 from infraguard.security.diff import diff
 from infraguard.security.policy import Outcome, evaluate
 
@@ -54,6 +57,7 @@ class CycleResult:
     findings: list[F.Finding]
     resolved: int
     unknown_rules: int
+    newly_opened: list[str] = field(default_factory=list)
 
 
 class SecurityService:
@@ -68,6 +72,7 @@ class SecurityService:
         fleet_auth_threshold: int = 3,
         fleet_auth_window: timedelta = timedelta(minutes=5),
         concurrency: int = 16,
+        on_new_finding: Callable[[str], None] | None = None,
     ) -> None:
         self.conn = conn
         self.targets = targets
@@ -77,6 +82,7 @@ class SecurityService:
         self.fleet_auth_threshold = fleet_auth_threshold
         self.fleet_auth_window = fleet_auth_window
         self.concurrency = concurrency
+        self.on_new_finding = on_new_finding
 
     async def _snapshots(self) -> dict[str, dict[str, Any] | Exception]:
         sem = asyncio.Semaphore(self.concurrency)
@@ -159,7 +165,26 @@ class SecurityService:
                     unknown += 1
 
         found.extend(self._collector_findings(now, evaluated))
+        was_open = {
+            r[0]
+            for r in self.conn.execute(
+                "SELECT finding_id FROM security_findings WHERE state = 'open'"
+            ).fetchall()
+        }
         _, resolved = repo.sync_findings(self.conn, now, evaluated, found)
+        new = sorted(
+            {
+                f.finding_id
+                for f in found
+                if f.finding_id not in was_open and triggers_defense(f.kind, f.severity)
+            }
+        )
+        if self.on_new_finding is not None:
+            for finding_id in new:
+                try:
+                    self.on_new_finding(finding_id)
+                except Exception:  # a workflow engine outage must not stop the security cycle
+                    log.exception("could not start an investigation for %s", finding_id)
         counts = dict(
             self.conn.execute(
                 "SELECT severity, count(*) FROM security_findings WHERE state = 'open' "
@@ -169,7 +194,7 @@ class SecurityService:
         for sev in ("info", "low", "medium", "high"):
             OPEN_FINDINGS.labels(sev).set(counts.get(sev, 0))
         CYCLE_SECONDS.observe((datetime.now(UTC) - started).total_seconds())
-        return CycleResult(taken, unreachable, found, resolved, unknown)
+        return CycleResult(taken, unreachable, found, resolved, unknown, new)
 
     def _collector_findings(self, now: datetime, evaluated: dict[str, set[str]]) -> list[F.Finding]:
         out: list[F.Finding] = []

@@ -93,6 +93,23 @@ class Settings(BaseSettings):
     api_max_range_hours: int = Field(default=24, ge=1)
     api_max_limit: int = Field(default=5_000, ge=1)
 
+    # M11 agents (ADR-021/022). They read InfraGuard through its own API with a read-only key.
+    agent_api_url: str = Field(default="http://localhost:8000")
+    agent_api_key: SecretStr = Field(
+        default=SecretStr(""), description="InfraGuard API key with the read scope only"
+    )
+    agent_model: str = Field(default="claude-opus-5-5")
+    agent_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    agent_max_turns: int = Field(default=8, ge=1, le=50)
+    agent_max_tool_calls: int = Field(default=12, ge=1, le=100)
+    agent_token_budget: int = Field(
+        default=60_000, ge=1_000, description="Input + output tokens one agent may use per run"
+    )
+    incident_responder: Literal["rules", "agents"] = Field(
+        default="rules",
+        description="Which workflow new incidents start: M7 rules or the M11 agent crew",
+    )
+
     @model_validator(mode="after")
     def _check_kafka_security(self) -> "Settings":
         if self.kafka_security_protocol == "SASL_SSL" and not (

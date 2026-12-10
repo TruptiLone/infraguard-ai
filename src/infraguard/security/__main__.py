@@ -13,14 +13,29 @@ import argparse
 import json
 import signal
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from infraguard.common.db import connect
 from infraguard.common.logging import configure_logging
-from infraguard.common.settings import get_settings
+from infraguard.common.settings import Settings, get_settings
 from infraguard.gnmi.target import load_targets
 from infraguard.security import repository as repo
 from infraguard.security.diff import diff
+
+
+def _defense_starter(settings: Settings) -> Callable[[str], None] | None:
+    """Self-defending config (ADR-023): new high findings start an agent investigation."""
+    if not settings.temporal_address:
+        return None
+    from infraguard.workflows.client import AgentWorkflowStarter
+
+    return AgentWorkflowStarter(
+        settings.temporal_address,
+        settings.temporal_namespace,
+        settings.temporal_task_queue,
+        "finding",
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -51,6 +66,7 @@ def main(argv: list[str] | None = None) -> int:
                 conn,
                 load_targets(Path(settings.gnmi_targets_path)),
                 stale_after=timedelta(seconds=settings.security_stale_after_s),
+                on_new_finding=_defense_starter(settings),
             )
             if args.cmd == "once":
                 r = svc.run_once()

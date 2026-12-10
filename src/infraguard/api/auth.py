@@ -23,7 +23,7 @@ from prometheus_client import Counter
 from infraguard.common.settings import ApiKeyConfig
 
 HEADER = "X-API-Key"
-SCOPES = frozenset({"read", "write"})  # write: reserved for M11 agent actions
+SCOPES = frozenset({"read", "write"})  # write: decisions on agent proposals (M11)
 
 AUTH_FAILURES = Counter("infraguard_api_auth_failures_total", "Refused API requests", ["reason"])
 
